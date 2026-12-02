@@ -230,9 +230,16 @@ export default class SessionManager {
     }
 
     // Enforce the absolute maximum session age.
-    const sessionAge = Date.now() - sessionData.createdAt;
-    if (sessionAge >= this.config.maxSessionAgeMs) {
+    const maxExpiresAt = sessionData.createdAt + this.config.maxSessionAgeMs;
+    if (Date.now() >= maxExpiresAt) {
       log.warn('Maximum session age exceeded');
+      return false;
+    }
+
+    // An earlier refresh already extended the session as far as it can go.
+    // Refreshing again would only use up a refresh.
+    if (sessionData.expiresAt >= maxExpiresAt) {
+      log.warn('Session already lasts until its maximum age');
       return false;
     }
 
@@ -255,7 +262,11 @@ export default class SessionManager {
     const metadata: SessionMetadata = {
       sessionId: sessionData.sessionId,
       createdAt: sessionData.createdAt,
-      expiresAt: Date.now() + this.config.sessionDurationMs,
+      // A refresh never extends the session past its maximum age.
+      expiresAt: Math.min(
+        Date.now() + this.config.sessionDurationMs,
+        maxExpiresAt
+      ),
       refreshCount: sessionData.refreshCount + 1
     };
     const origin = await this.keyWrapper.wrapCredentialsKey(

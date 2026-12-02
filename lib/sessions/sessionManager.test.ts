@@ -650,6 +650,105 @@ describe('SessionManager', () => {
   });
 
   describe('refreshSession limits', () => {
+    const MINUTE = 60 * 1000;
+
+    /**
+     * Replace the manager with one using the given config, with the same
+     * stubbed crypto as the default manager.
+     */
+    const useManagerWithConfig = (config: {
+      sessionDurationMs: number;
+      maxSessionAgeMs: number;
+    }) => {
+      manager = new SessionManager(namespace, config);
+      internals = manager as unknown as SessionManagerInternals;
+
+      vi.spyOn(internals.encrypter, 'encrypt').mockResolvedValue(
+        encryptedCredentials
+      );
+      vi.spyOn(internals.encrypter, 'decrypt').mockResolvedValue(
+        baseCredentials
+      );
+      vi.spyOn(internals.deviceBinder, 'generateFingerprint').mockResolvedValue(
+        deviceFingerprint
+      );
+      vi.spyOn(internals.keyWrapper, 'wrapCredentialsKey').mockResolvedValue({
+        keyB64: 'wrapped-origin-key',
+        ivB64: 'wrapped-origin-iv'
+      });
+      vi.spyOn(internals.keyWrapper, 'unwrapCredentialsKey').mockResolvedValue(
+        credentialsKey
+      );
+      vi.spyOn(
+        internals.originKeyManager,
+        'getOrCreateOriginKey'
+      ).mockResolvedValue(originKeyData);
+      vi.spyOn(internals.originKeyManager, 'loadOriginKey').mockResolvedValue(
+        originKeyData
+      );
+      vi.spyOn(internals.originKeyManager, 'isExpired').mockReturnValue(false);
+    };
+
+    const readStoredSession = (): SessionData =>
+      JSON.parse(sessionStorage.getItem(`lnc-session:${namespace}`) as string);
+
+    it('caps a refreshed session at the maximum session age', async () => {
+      useManagerWithConfig({
+        sessionDurationMs: 60 * MINUTE,
+        maxSessionAgeMs: 90 * MINUTE
+      });
+      const createdAt = Date.now();
+      await manager.createSession(baseCredentials);
+
+      // A full extension from here would end at 110 minutes, past the limit.
+      vi.setSystemTime(createdAt + 50 * MINUTE);
+      await expect(manager.refreshSession()).resolves.toBe(true);
+
+      expect(readStoredSession().expiresAt).toBe(createdAt + 90 * MINUTE);
+
+      // The session stops restoring once it reaches the maximum age.
+      vi.setSystemTime(createdAt + 91 * MINUTE);
+      await expect(manager.restoreSession()).resolves.toBeUndefined();
+    });
+
+    it('extends by the full duration when the maximum age is further away', async () => {
+      useManagerWithConfig({
+        sessionDurationMs: 60 * MINUTE,
+        maxSessionAgeMs: 300 * MINUTE
+      });
+      const createdAt = Date.now();
+      await manager.createSession(baseCredentials);
+
+      vi.setSystemTime(createdAt + 50 * MINUTE);
+      await expect(manager.refreshSession()).resolves.toBe(true);
+
+      expect(readStoredSession().expiresAt).toBe(createdAt + 110 * MINUTE);
+    });
+
+    it('returns false when the session already lasts until its maximum age', async () => {
+      useManagerWithConfig({
+        sessionDurationMs: 60 * MINUTE,
+        maxSessionAgeMs: 90 * MINUTE
+      });
+      const createdAt = Date.now();
+      await manager.createSession(baseCredentials);
+
+      vi.setSystemTime(createdAt + 50 * MINUTE);
+      await expect(manager.refreshSession()).resolves.toBe(true);
+
+      // There is nothing left to extend, so a second refresh must not spend
+      // another refresh or rewrite the session.
+      vi.setSystemTime(createdAt + 80 * MINUTE);
+      await expect(manager.refreshSession()).resolves.toBe(false);
+
+      const stored = readStoredSession();
+      expect(stored.refreshCount).toBe(1);
+      expect(stored.expiresAt).toBe(createdAt + 90 * MINUTE);
+      expect(mockLog.warn).toHaveBeenCalledWith(
+        'Session already lasts until its maximum age'
+      );
+    });
+
     it('returns false when max refresh count is reached', async () => {
       manager = new SessionManager(namespace, { maxRefreshes: 1 });
       internals = manager as unknown as SessionManagerInternals;
