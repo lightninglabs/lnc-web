@@ -207,104 +207,16 @@ describe('CryptoService', () => {
     });
   });
 
-  describe('wrapWithDeviceKey()', () => {
-    const credentialsKey = mockCryptoKey;
-    const deviceKey = mockCryptoKey;
-
-    it('should wrap credentials key with device key successfully', async () => {
-      const result = await cryptoService.wrapWithDeviceKey(
-        credentialsKey,
-        deviceKey
-      );
-
-      expect(result).toEqual({
-        keyB64: 'base64-encoded',
-        ivB64: 'base64-encoded'
-      });
-      expect(mockCrypto.getRandomValues).toHaveBeenCalledWith(
-        new Uint8Array(12)
-      );
-      expect(mockCryptoSubtle.wrapKey).toHaveBeenCalled();
-    });
-
-    it('should call crypto.subtle.wrapKey with correct parameters', async () => {
-      const iv = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
-      mockCrypto.getRandomValues.mockReturnValue(iv);
-
-      await cryptoService.wrapWithDeviceKey(credentialsKey, deviceKey);
-
-      expect(mockCryptoSubtle.wrapKey).toHaveBeenCalledWith(
-        'raw',
-        credentialsKey,
-        deviceKey,
-        { name: 'AES-GCM', iv: iv }
-      );
-    });
-
-    it('should throw error when wrapping fails', async () => {
-      const error = new Error('Wrapping failed');
-      mockCryptoSubtle.wrapKey.mockRejectedValue(error);
-
-      await expect(
-        cryptoService.wrapWithDeviceKey(credentialsKey, deviceKey)
-      ).rejects.toThrow(
-        '[CryptoService] Device key wrapping failed: Wrapping failed'
-      );
-    });
-  });
-
-  describe('unwrapWithDeviceKey()', () => {
-    const deviceKey = mockCryptoKey;
-    const keyB64 = 'aGVsbG8=';
-    const ivB64 = 'AQID';
-
-    it('should unwrap credentials key with device key successfully', async () => {
-      const result = await cryptoService.unwrapWithDeviceKey(
-        deviceKey,
-        keyB64,
-        ivB64
-      );
-
-      expect(result).toBe(mockCryptoKey);
-      expect(mockAtob).toHaveBeenCalledWith(keyB64);
-      expect(mockAtob).toHaveBeenCalledWith(ivB64);
-      expect(mockCryptoSubtle.unwrapKey).toHaveBeenCalled();
-    });
-
-    it('should call crypto.subtle.unwrapKey with correct parameters', async () => {
-      await cryptoService.unwrapWithDeviceKey(deviceKey, keyB64, ivB64);
-
-      expect(mockCryptoSubtle.unwrapKey).toHaveBeenCalledWith(
-        'raw',
-        expect.any(ArrayBuffer),
-        deviceKey,
-        { name: 'AES-GCM', iv: expect.any(ArrayBuffer) },
-        { name: 'AES-GCM', length: 256 },
-        false,
-        ['encrypt', 'decrypt']
-      );
-    });
-
-    it('should throw error when unwrapping fails', async () => {
-      const error = new Error('Unwrapping failed');
-      mockCryptoSubtle.unwrapKey.mockRejectedValue(error);
-
-      await expect(
-        cryptoService.unwrapWithDeviceKey(deviceKey, keyB64, ivB64)
-      ).rejects.toThrow(
-        '[CryptoService] Device key unwrapping failed: Unwrapping failed'
-      );
-    });
-  });
-
   describe('wrapWithOriginKey()', () => {
     const credentialsKey = mockCryptoKey;
     const originKey = mockCryptoKey;
+    const additionalData = new Uint8Array([7, 8, 9]);
 
     it('should wrap credentials key with origin key successfully', async () => {
       const result = await cryptoService.wrapWithOriginKey(
         credentialsKey,
-        originKey
+        originKey,
+        additionalData
       );
 
       expect(result).toEqual({
@@ -321,13 +233,17 @@ describe('CryptoService', () => {
       const iv = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
       mockCrypto.getRandomValues.mockReturnValue(iv);
 
-      await cryptoService.wrapWithOriginKey(credentialsKey, originKey);
+      await cryptoService.wrapWithOriginKey(
+        credentialsKey,
+        originKey,
+        additionalData
+      );
 
       expect(mockCryptoSubtle.wrapKey).toHaveBeenCalledWith(
         'raw',
         credentialsKey,
         originKey,
-        { name: 'AES-GCM', iv: iv }
+        { name: 'AES-GCM', iv: iv, additionalData }
       );
     });
 
@@ -336,7 +252,11 @@ describe('CryptoService', () => {
       mockCryptoSubtle.wrapKey.mockRejectedValue(error);
 
       await expect(
-        cryptoService.wrapWithOriginKey(credentialsKey, originKey)
+        cryptoService.wrapWithOriginKey(
+          credentialsKey,
+          originKey,
+          additionalData
+        )
       ).rejects.toThrow(
         '[CryptoService] Origin key wrapping failed: Wrapping failed'
       );
@@ -347,12 +267,14 @@ describe('CryptoService', () => {
     const originKey = mockCryptoKey;
     const keyB64 = 'aGVsbG8=';
     const ivB64 = 'AQID';
+    const additionalData = new Uint8Array([7, 8, 9]);
 
     it('should unwrap credentials key with origin key successfully', async () => {
       const result = await cryptoService.unwrapWithOriginKey(
         originKey,
         keyB64,
-        ivB64
+        ivB64,
+        additionalData
       );
 
       expect(result).toBe(mockCryptoKey);
@@ -362,13 +284,18 @@ describe('CryptoService', () => {
     });
 
     it('should call crypto.subtle.unwrapKey with correct parameters', async () => {
-      await cryptoService.unwrapWithOriginKey(originKey, keyB64, ivB64);
+      await cryptoService.unwrapWithOriginKey(
+        originKey,
+        keyB64,
+        ivB64,
+        additionalData
+      );
 
       expect(mockCryptoSubtle.unwrapKey).toHaveBeenCalledWith(
         'raw',
         expect.any(ArrayBuffer),
         originKey,
-        { name: 'AES-GCM', iv: expect.any(ArrayBuffer) },
+        { name: 'AES-GCM', iv: expect.any(ArrayBuffer), additionalData },
         { name: 'AES-GCM', length: 256 },
         false,
         ['encrypt', 'decrypt']
@@ -380,7 +307,12 @@ describe('CryptoService', () => {
       mockCryptoSubtle.unwrapKey.mockRejectedValue(error);
 
       await expect(
-        cryptoService.unwrapWithOriginKey(originKey, keyB64, ivB64)
+        cryptoService.unwrapWithOriginKey(
+          originKey,
+          keyB64,
+          ivB64,
+          additionalData
+        )
       ).rejects.toThrow(
         '[CryptoService] Origin key unwrapping failed: Unwrapping failed'
       );
@@ -408,41 +340,24 @@ describe('CryptoService', () => {
       expect(decryptedText).toBe('test-decrypted');
     });
 
-    it('should support wrap/unwrap round-trip with device key', async () => {
-      const credentialsKey = mockCryptoKey;
-      const deviceKey = mockCryptoKey;
-
-      // Wrap
-      const { keyB64, ivB64 } = await cryptoService.wrapWithDeviceKey(
-        credentialsKey,
-        deviceKey
-      );
-
-      // Unwrap
-      const unwrappedKey = await cryptoService.unwrapWithDeviceKey(
-        deviceKey,
-        keyB64,
-        ivB64
-      );
-
-      expect(unwrappedKey).toBe(mockCryptoKey);
-    });
-
     it('should support wrap/unwrap round-trip with origin key', async () => {
       const credentialsKey = mockCryptoKey;
       const originKey = mockCryptoKey;
+      const additionalData = new Uint8Array([7, 8, 9]);
 
       // Wrap
       const { keyB64, ivB64 } = await cryptoService.wrapWithOriginKey(
         credentialsKey,
-        originKey
+        originKey,
+        additionalData
       );
 
       // Unwrap
       const unwrappedKey = await cryptoService.unwrapWithOriginKey(
         originKey,
         keyB64,
-        ivB64
+        ivB64,
+        additionalData
       );
 
       expect(unwrappedKey).toBe(mockCryptoKey);

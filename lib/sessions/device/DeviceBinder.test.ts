@@ -53,9 +53,7 @@ describe('DeviceBinder', () => {
 
     Object.defineProperty(globalThis.crypto, 'subtle', {
       value: {
-        digest: vi.fn().mockResolvedValue(new ArrayBuffer(32)),
-        importKey: vi.fn().mockResolvedValue({} as CryptoKey),
-        deriveKey: vi.fn().mockResolvedValue({} as CryptoKey)
+        digest: vi.fn().mockResolvedValue(new ArrayBuffer(32))
       },
       configurable: true
     });
@@ -147,58 +145,5 @@ describe('DeviceBinder', () => {
       .mockRejectedValueOnce(new Error('digest failed'));
 
     await expect(binder.generateFingerprint()).rejects.toThrow('digest failed');
-  });
-
-  it('derives a session key from fingerprint and session id', async () => {
-    const derivedKey = {} as CryptoKey;
-    vi.mocked(globalThis.crypto.subtle.importKey).mockResolvedValueOnce(
-      {} as CryptoKey
-    );
-    vi.mocked(globalThis.crypto.subtle.deriveKey).mockResolvedValueOnce(
-      derivedKey
-    );
-
-    const result = await binder.deriveSessionKey('fingerprint', 'session-id');
-
-    expect(result).toBe(derivedKey);
-    expect(globalThis.crypto.subtle.importKey).toHaveBeenCalledWith(
-      'raw',
-      new TextEncoder().encode('fingerprint'),
-      'HKDF',
-      false,
-      ['deriveKey']
-    );
-    expect(globalThis.crypto.subtle.deriveKey).toHaveBeenCalledWith(
-      {
-        name: 'HKDF',
-        hash: 'SHA-256',
-        salt: new TextEncoder().encode('session-id'),
-        info: new TextEncoder().encode('lnc-session-device-key')
-      },
-      expect.anything(),
-      { name: 'AES-GCM', length: 256 },
-      false,
-      ['wrapKey', 'unwrapKey']
-    );
-  });
-
-  it('propagates importKey failures', async () => {
-    vi.mocked(globalThis.crypto.subtle.importKey).mockRejectedValueOnce(
-      new Error('import failed')
-    );
-
-    await expect(
-      binder.deriveSessionKey('fingerprint', 'session-id')
-    ).rejects.toThrow('import failed');
-  });
-
-  it('propagates deriveKey failures', async () => {
-    vi.mocked(globalThis.crypto.subtle.deriveKey).mockRejectedValueOnce(
-      new Error('derive failed')
-    );
-
-    await expect(
-      binder.deriveSessionKey('fingerprint', 'session-id')
-    ).rejects.toThrow('derive failed');
   });
 });

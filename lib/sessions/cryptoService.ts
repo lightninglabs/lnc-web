@@ -90,75 +90,14 @@ export default class CryptoService {
   }
 
   /**
-   * Wrap credentials key with device key.
-   */
-  async wrapWithDeviceKey(
-    credentialsKey: CryptoKey,
-    deviceKey: CryptoKey
-  ): Promise<WrappedKey> {
-    try {
-      const iv = crypto.getRandomValues(new Uint8Array(12));
-
-      // Wrap the DEK with a key-encryption key so raw key bytes are never persisted.
-      const wrappedKey = await crypto.subtle.wrapKey(
-        'raw',
-        credentialsKey,
-        deviceKey,
-        { name: 'AES-GCM', iv }
-      );
-
-      return {
-        keyB64: arrayBufferToBase64(wrappedKey),
-        ivB64: arrayBufferToBase64(iv.buffer)
-      };
-    } catch (error) {
-      throw new Error(
-        `[CryptoService] Device key wrapping failed: ${
-          (error as Error).message
-        }`
-      );
-    }
-  }
-
-  /**
-   * Unwrap credentials key with device key.
-   */
-  async unwrapWithDeviceKey(
-    deviceKey: CryptoKey,
-    keyB64: string,
-    ivB64: string
-  ): Promise<CryptoKey> {
-    try {
-      // Reconstruct the wrapped bytes/IV exactly as they were persisted.
-      const wrappedKey = base64ToArrayBuffer(keyB64);
-      const iv = base64ToArrayBuffer(ivB64);
-
-      const credentialsKey = await crypto.subtle.unwrapKey(
-        'raw',
-        wrappedKey,
-        deviceKey,
-        { name: 'AES-GCM', iv },
-        { name: 'AES-GCM', length: 256 },
-        false,
-        ['encrypt', 'decrypt']
-      );
-
-      return credentialsKey;
-    } catch (error) {
-      throw new Error(
-        `[CryptoService] Device key unwrapping failed: ${
-          (error as Error).message
-        }`
-      );
-    }
-  }
-
-  /**
-   * Wrap credentials key with origin key
+   * Wrap credentials key with origin key. The `additionalData` is
+   * authenticated with the wrapped key, so the same value must be supplied
+   * to unwrap it.
    */
   async wrapWithOriginKey(
     credentialsKey: CryptoKey,
-    originKey: CryptoKey
+    originKey: CryptoKey,
+    additionalData: BufferSource
   ): Promise<WrappedKey> {
     try {
       const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -168,7 +107,7 @@ export default class CryptoService {
         'raw',
         credentialsKey,
         originKey,
-        { name: 'AES-GCM', iv }
+        { name: 'AES-GCM', iv, additionalData }
       );
 
       return {
@@ -185,12 +124,14 @@ export default class CryptoService {
   }
 
   /**
-   * Unwrap credentials key with origin key
+   * Unwrap credentials key with origin key. Fails unless `additionalData`
+   * matches the value the key was wrapped with.
    */
   async unwrapWithOriginKey(
     originKey: CryptoKey,
     keyB64: string,
-    ivB64: string
+    ivB64: string,
+    additionalData: BufferSource
   ): Promise<CryptoKey> {
     try {
       // Decode persisted transport values back into raw wrapped material.
@@ -201,7 +142,7 @@ export default class CryptoService {
         'raw',
         wrappedKey,
         originKey,
-        { name: 'AES-GCM', iv },
+        { name: 'AES-GCM', iv, additionalData },
         { name: 'AES-GCM', length: 256 },
         false,
         ['encrypt', 'decrypt']

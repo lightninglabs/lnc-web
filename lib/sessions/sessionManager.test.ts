@@ -45,7 +45,6 @@ describe('SessionManager', () => {
   let manager: SessionManager;
   let internals: SessionManagerInternals;
   let credentialsKey: CryptoKey;
-  let deviceKey: CryptoKey;
   let originKeyData: OriginKeyData;
   let encryptedCredentials: EncryptedCredentials;
 
@@ -59,7 +58,6 @@ describe('SessionManager', () => {
     vi.clearAllMocks();
 
     credentialsKey = {} as CryptoKey;
-    deviceKey = {} as CryptoKey;
     originKeyData = {
       originKey: {} as CryptoKey,
       expiresAt: Date.now() + 24 * 60 * 60 * 1000
@@ -77,18 +75,9 @@ describe('SessionManager', () => {
     vi.spyOn(internals.deviceBinder, 'generateFingerprint').mockResolvedValue(
       deviceFingerprint
     );
-    vi.spyOn(internals.deviceBinder, 'deriveSessionKey').mockResolvedValue(
-      deviceKey
-    );
     vi.spyOn(internals.keyWrapper, 'wrapCredentialsKey').mockResolvedValue({
-      deviceWrap: {
-        keyB64: 'wrapped-device-key',
-        ivB64: 'wrapped-device-iv'
-      },
-      originWrap: {
-        keyB64: 'wrapped-origin-key',
-        ivB64: 'wrapped-origin-iv'
-      }
+      keyB64: 'wrapped-origin-key',
+      ivB64: 'wrapped-origin-iv'
     });
     vi.spyOn(internals.keyWrapper, 'unwrapCredentialsKey').mockResolvedValue(
       credentialsKey
@@ -117,26 +106,29 @@ describe('SessionManager', () => {
     const restored = await manager.restoreSession();
 
     expect(restored).toEqual(baseCredentials);
+    const { sessionId, createdAt, expiresAt } = JSON.parse(stored!);
+    const binding = {
+      deviceFingerprint,
+      namespace,
+      sessionId,
+      createdAt,
+      expiresAt,
+      refreshCount: 0
+    };
+
     expect(internals.deviceBinder.generateFingerprint).toHaveBeenCalledTimes(2);
-    expect(internals.deviceBinder.deriveSessionKey).toHaveBeenCalledTimes(2);
     expect(internals.keyWrapper.wrapCredentialsKey).toHaveBeenCalledWith(
       credentialsKey,
-      deviceKey,
-      originKeyData.originKey
+      originKeyData.originKey,
+      binding
     );
     expect(internals.keyWrapper.unwrapCredentialsKey).toHaveBeenCalledWith(
       {
-        deviceWrap: {
-          keyB64: 'wrapped-device-key',
-          ivB64: 'wrapped-device-iv'
-        },
-        originWrap: {
-          keyB64: 'wrapped-origin-key',
-          ivB64: 'wrapped-origin-iv'
-        }
+        keyB64: 'wrapped-origin-key',
+        ivB64: 'wrapped-origin-iv'
       },
-      deviceKey,
-      originKeyData.originKey
+      originKeyData.originKey,
+      binding
     );
     expect(internals.encrypter.decrypt).toHaveBeenCalledWith({
       credentialsKey,
@@ -188,13 +180,13 @@ describe('SessionManager', () => {
   it('returns undefined when the device fingerprint does not match', async () => {
     await manager.createSession(baseCredentials);
 
-    // A different fingerprint produces a different device key, which causes
+    // A different fingerprint produces a different binding, which causes
     // the AES-GCM unwrap to fail -- no explicit comparison needed.
     vi.mocked(internals.deviceBinder.generateFingerprint).mockResolvedValue(
       'other-device'
     );
     vi.mocked(internals.keyWrapper.unwrapCredentialsKey).mockRejectedValue(
-      new Error('Device key unwrapping failed')
+      new Error('Origin key unwrapping failed')
     );
 
     const restored = await manager.restoreSession();
@@ -235,6 +227,30 @@ describe('SessionManager', () => {
     expect(remaining).toBeGreaterThan(0);
     expect(internals.encrypter.encrypt).toHaveBeenCalledTimes(2);
     expect(internals.keyWrapper.wrapCredentialsKey).toHaveBeenCalledTimes(2);
+  });
+
+  it('binds the refreshed expiry and refresh count to the wrapped key', async () => {
+    await manager.createSession(baseCredentials);
+    vi.advanceTimersByTime(1000);
+
+    await manager.refreshSession();
+
+    const refreshed = JSON.parse(
+      sessionStorage.getItem(`lnc-session:${namespace}`)!
+    );
+    expect(refreshed.refreshCount).toBe(1);
+    expect(internals.keyWrapper.wrapCredentialsKey).toHaveBeenLastCalledWith(
+      credentialsKey,
+      originKeyData.originKey,
+      {
+        deviceFingerprint,
+        namespace,
+        sessionId: refreshed.sessionId,
+        createdAt: refreshed.createdAt,
+        expiresAt: refreshed.expiresAt,
+        refreshCount: 1
+      }
+    );
   });
 
   it('preserves original createdAt and sessionId after refresh', async () => {
@@ -479,10 +495,10 @@ describe('SessionManager', () => {
     expect(mockLog.error).toHaveBeenCalled();
   });
 
-  it('returns undefined when session key derivation fails during restore', async () => {
+  it('returns undefined when fingerprint generation fails during restore', async () => {
     await manager.createSession(baseCredentials);
-    vi.mocked(internals.deviceBinder.deriveSessionKey).mockRejectedValue(
-      new Error('derive failed')
+    vi.mocked(internals.deviceBinder.generateFingerprint).mockRejectedValue(
+      new Error('fingerprint failed')
     );
 
     const restored = await manager.restoreSession();
@@ -599,18 +615,9 @@ describe('SessionManager', () => {
       vi.spyOn(internals.deviceBinder, 'generateFingerprint').mockResolvedValue(
         deviceFingerprint
       );
-      vi.spyOn(internals.deviceBinder, 'deriveSessionKey').mockResolvedValue(
-        deviceKey
-      );
       vi.spyOn(internals.keyWrapper, 'wrapCredentialsKey').mockResolvedValue({
-        deviceWrap: {
-          keyB64: 'wrapped-device-key',
-          ivB64: 'wrapped-device-iv'
-        },
-        originWrap: {
-          keyB64: 'wrapped-origin-key',
-          ivB64: 'wrapped-origin-iv'
-        }
+        keyB64: 'wrapped-origin-key',
+        ivB64: 'wrapped-origin-iv'
       });
       vi.spyOn(internals.keyWrapper, 'unwrapCredentialsKey').mockResolvedValue(
         credentialsKey
@@ -655,18 +662,9 @@ describe('SessionManager', () => {
       vi.spyOn(internals.deviceBinder, 'generateFingerprint').mockResolvedValue(
         deviceFingerprint
       );
-      vi.spyOn(internals.deviceBinder, 'deriveSessionKey').mockResolvedValue(
-        deviceKey
-      );
       vi.spyOn(internals.keyWrapper, 'wrapCredentialsKey').mockResolvedValue({
-        deviceWrap: {
-          keyB64: 'wrapped-device-key',
-          ivB64: 'wrapped-device-iv'
-        },
-        originWrap: {
-          keyB64: 'wrapped-origin-key',
-          ivB64: 'wrapped-origin-iv'
-        }
+        keyB64: 'wrapped-origin-key',
+        ivB64: 'wrapped-origin-iv'
       });
       vi.spyOn(internals.keyWrapper, 'unwrapCredentialsKey').mockResolvedValue(
         credentialsKey
@@ -707,18 +705,9 @@ describe('SessionManager', () => {
       vi.spyOn(internals.deviceBinder, 'generateFingerprint').mockResolvedValue(
         deviceFingerprint
       );
-      vi.spyOn(internals.deviceBinder, 'deriveSessionKey').mockResolvedValue(
-        deviceKey
-      );
       vi.spyOn(internals.keyWrapper, 'wrapCredentialsKey').mockResolvedValue({
-        deviceWrap: {
-          keyB64: 'wrapped-device-key',
-          ivB64: 'wrapped-device-iv'
-        },
-        originWrap: {
-          keyB64: 'wrapped-origin-key',
-          ivB64: 'wrapped-origin-iv'
-        }
+        keyB64: 'wrapped-origin-key',
+        ivB64: 'wrapped-origin-iv'
       });
       vi.spyOn(internals.keyWrapper, 'unwrapCredentialsKey').mockResolvedValue(
         credentialsKey
@@ -755,18 +744,9 @@ describe('SessionManager', () => {
       vi.spyOn(internals.deviceBinder, 'generateFingerprint').mockResolvedValue(
         deviceFingerprint
       );
-      vi.spyOn(internals.deviceBinder, 'deriveSessionKey').mockResolvedValue(
-        deviceKey
-      );
       vi.spyOn(internals.keyWrapper, 'wrapCredentialsKey').mockResolvedValue({
-        deviceWrap: {
-          keyB64: 'wrapped-device-key',
-          ivB64: 'wrapped-device-iv'
-        },
-        originWrap: {
-          keyB64: 'wrapped-origin-key',
-          ivB64: 'wrapped-origin-iv'
-        }
+        keyB64: 'wrapped-origin-key',
+        ivB64: 'wrapped-origin-iv'
       });
       vi.spyOn(internals.keyWrapper, 'unwrapCredentialsKey').mockResolvedValue(
         credentialsKey

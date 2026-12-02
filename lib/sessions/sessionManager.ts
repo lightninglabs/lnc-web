@@ -1,12 +1,12 @@
 import { SessionConfig } from '../types/lightningNodeConnect';
 import { createLogger } from '../util/log';
 import { CredentialsEncrypter } from './crypto/CredentialsEncrypter';
-import { KeyWrapper } from './crypto/KeyWrapper';
+import { KeyWrapper, SessionBinding } from './crypto/KeyWrapper';
 import CryptoService from './cryptoService';
 import { DeviceBinder } from './device/DeviceBinder';
 import { OriginKeyManager } from './origin/OriginKeyManager';
 import { SessionStorage } from './storage/sessionStorage';
-import { SessionCredentials, SessionData } from './types';
+import { SessionCredentials, SessionData, SessionMetadata } from './types';
 
 const log = createLogger('SessionManager');
 
@@ -18,10 +18,10 @@ const DEFAULT_CONFIG: Readonly<Required<SessionConfig>> = Object.freeze({
 });
 
 /**
- * Manages encrypted passwordless sessions backed by device and origin key
- * wrapping. Credentials are encrypted with a one-time DEK, which is wrapped
- * independently by a device-derived key (from browser fingerprint) and an
- * origin-bound key (from IndexedDB), then persisted in sessionStorage.
+ * Manages encrypted passwordless sessions. Credentials are encrypted with a
+ * one-time DEK, which is wrapped by an origin-bound key (from IndexedDB) and
+ * bound to the browser fingerprint, the namespace and the session's own
+ * metadata, then persisted in sessionStorage.
  */
 export default class SessionManager {
   private encrypter: CredentialsEncrypter;
@@ -105,39 +105,33 @@ export default class SessionManager {
    * Create a new password-less session
    */
   async createSession(credentials: SessionCredentials): Promise<void> {
-    const sessionId = this.generateSecureSessionId();
     const createdAt = Date.now();
-    const expiresAt = createdAt + this.config.sessionDurationMs;
+    const metadata: SessionMetadata = {
+      sessionId: this.generateSecureSessionId(),
+      createdAt,
+      expiresAt: createdAt + this.config.sessionDurationMs,
+      refreshCount: 0
+    };
     const deviceFingerprint = await this.deviceBinder.generateFingerprint();
 
     // Encrypt credentials before touching sessionStorage to avoid cleartext persistence.
     const encrypted = await this.encrypter.encrypt(credentials);
 
-    // Derive a device-bound wrapping key from the browser fingerprint. The
-    // fingerprint itself is never stored -- a wrong device will simply produce
-    // the wrong key, causing AES-GCM unwrap to fail at restore time.
-    const deviceKey = await this.deviceBinder.deriveSessionKey(
-      deviceFingerprint,
-      sessionId
-    );
-
     // Retrieve/create the origin key that will protect the payload's data key.
+    // The fingerprint itself is never stored. A different device produces a
+    // different binding, which makes the unwrap fail at restore time.
     const originKeyData = await this.originKeyManager.getOrCreateOriginKey();
-    const wrappedKeys = await this.keyWrapper.wrapCredentialsKey(
+    const origin = await this.keyWrapper.wrapCredentialsKey(
       encrypted.credentialsKey,
-      deviceKey,
-      originKeyData.originKey
+      originKeyData.originKey,
+      this.bindingFor(deviceFingerprint, metadata)
     );
 
     const sessionData: SessionData = {
-      sessionId,
-      createdAt,
-      expiresAt,
-      refreshCount: 0,
+      ...metadata,
       encryptedCredentials: encrypted.ciphertextB64,
       credentialsIV: encrypted.ivB64,
-      device: wrappedKeys.deviceWrap,
-      origin: wrappedKeys.originWrap
+      origin
     };
 
     this.storage.save(sessionData);
@@ -235,27 +229,29 @@ export default class SessionManager {
     // Re-encrypt and re-wrap with a fresh origin key so the origin key
     // lifetime always covers the full session expiry window.
     const encrypted = await this.encrypter.encrypt(credentials);
-    const deviceKey = await this.deviceBinder.deriveSessionKey(
-      await this.deviceBinder.generateFingerprint(),
-      sessionData.sessionId
-    );
+    const deviceFingerprint = await this.deviceBinder.generateFingerprint();
     const originKeyData = await this.originKeyManager.getOrCreateOriginKey();
-    const wrappedKeys = await this.keyWrapper.wrapCredentialsKey(
+
+    // The key is wrapped again because the binding includes the new expiry
+    // and refresh count.
+    const metadata: SessionMetadata = {
+      sessionId: sessionData.sessionId,
+      createdAt: sessionData.createdAt,
+      expiresAt: Date.now() + this.config.sessionDurationMs,
+      refreshCount: sessionData.refreshCount + 1
+    };
+    const origin = await this.keyWrapper.wrapCredentialsKey(
       encrypted.credentialsKey,
-      deviceKey,
-      originKeyData.originKey
+      originKeyData.originKey,
+      this.bindingFor(deviceFingerprint, metadata)
     );
 
     // Build a fresh SessionData object rather than mutating the loaded copy.
     const refreshedData: SessionData = {
-      sessionId: sessionData.sessionId,
-      createdAt: sessionData.createdAt,
-      expiresAt: Date.now() + this.config.sessionDurationMs,
-      refreshCount: sessionData.refreshCount + 1,
+      ...metadata,
       encryptedCredentials: encrypted.ciphertextB64,
       credentialsIV: encrypted.ivB64,
-      device: wrappedKeys.deviceWrap,
-      origin: wrappedKeys.originWrap
+      origin
     };
 
     this.storage.save(refreshedData);
@@ -286,13 +282,9 @@ export default class SessionManager {
       return undefined;
     }
 
-    // Re-derive the device key from the current fingerprint. If the device
-    // changed, the derived key will differ and AES-GCM unwrap will fail.
+    // Recompute the fingerprint for the current device. If the device changed,
+    // the binding will differ and AES-GCM unwrap will fail.
     const deviceFingerprint = await this.deviceBinder.generateFingerprint();
-    const deviceKey = await this.deviceBinder.deriveSessionKey(
-      deviceFingerprint,
-      sessionData.sessionId
-    );
 
     // Restoration requires the original wrapping key from IndexedDB.
     // Do not clear storage here — let the caller decide. The catching wrapper
@@ -310,12 +302,9 @@ export default class SessionManager {
 
     // Unwrap the data-encryption key and decrypt the credential payload.
     const credentialsKey = await this.keyWrapper.unwrapCredentialsKey(
-      {
-        deviceWrap: sessionData.device,
-        originWrap: sessionData.origin
-      },
-      deviceKey,
-      originKeyData.originKey
+      sessionData.origin,
+      originKeyData.originKey,
+      this.bindingFor(deviceFingerprint, sessionData)
     );
 
     const credentials = await this.encrypter.decrypt({
@@ -326,6 +315,25 @@ export default class SessionManager {
 
     log.info('Session restoration successful!');
     return credentials;
+  }
+
+  /**
+   * Build the binding for a session. The metadata is read from storage on
+   * restore, so a value that was changed there produces a different binding
+   * and the unwrap fails.
+   */
+  private bindingFor(
+    deviceFingerprint: string,
+    metadata: SessionMetadata
+  ): SessionBinding {
+    return {
+      deviceFingerprint,
+      namespace: this.namespace,
+      sessionId: metadata.sessionId,
+      createdAt: metadata.createdAt,
+      expiresAt: metadata.expiresAt,
+      refreshCount: metadata.refreshCount
+    };
   }
 
   /**

@@ -1,7 +1,7 @@
 import { arrayBufferToHex } from '../../util/encoding';
 
 /**
- * Handles device fingerprinting and per-session device key derivation.
+ * Generates the device fingerprint that sessions are bound to.
  *
  * **Fragility note:** The fingerprint is derived from screen resolution, color
  * depth, timezone, and canvas rendering output. Any of these changing will
@@ -30,38 +30,6 @@ export class DeviceBinder {
     const canvas = await this.generateCanvasFingerprint();
 
     return this.hashFingerprint(`${screen}|${timezone}|${canvas}`);
-  }
-
-  /**
-   * Derive a session-specific wrapping key from the device fingerprint.
-   *
-   * Why HKDF: it turns fingerprint text into cryptographic key material in a
-   * repeatable way without storing raw key bytes anywhere.
-   */
-  async deriveSessionKey(
-    fingerprint: string,
-    sessionId: string
-  ): Promise<CryptoKey> {
-    // Import the fingerprint as input keying material for HKDF derivation.
-    const ikm = new TextEncoder().encode(fingerprint);
-    const baseKey = await crypto.subtle.importKey('raw', ikm, 'HKDF', false, [
-      'deriveKey'
-    ]);
-
-    // `sessionId` is used as salt so each session gets a distinct key even on
-    // the same device fingerprint.
-    return crypto.subtle.deriveKey(
-      {
-        name: 'HKDF',
-        hash: 'SHA-256',
-        salt: new TextEncoder().encode(sessionId),
-        info: new TextEncoder().encode('lnc-session-device-key')
-      },
-      baseKey,
-      { name: 'AES-GCM', length: 256 },
-      false,
-      ['wrapKey', 'unwrapKey']
-    );
   }
 
   /**

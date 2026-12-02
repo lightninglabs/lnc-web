@@ -46,15 +46,19 @@ describe('CryptoService (real crypto)', () => {
       ['wrapKey', 'unwrapKey']
     )) as CryptoKey;
 
+    const additionalData = new TextEncoder().encode('session-binding');
+
     const { keyB64, ivB64 } = await cryptoService.wrapWithOriginKey(
       credentialsKey,
-      originKey
+      originKey,
+      additionalData
     );
 
     const unwrapped = await cryptoService.unwrapWithOriginKey(
       originKey,
       keyB64,
-      ivB64
+      ivB64,
+      additionalData
     );
 
     // Verify the unwrapped key can decrypt data encrypted by the original.
@@ -72,40 +76,29 @@ describe('CryptoService (real crypto)', () => {
     expect(decrypted).toBe(plaintext);
   });
 
-  it('round-trips wrap/unwrap with a real device key', async () => {
+  it('fails to unwrap when the additional data differs', async () => {
     const credentialsKey = await cryptoService.generateRandomCredentialsKey();
 
-    // Device key: non-extractable, wrapKey/unwrapKey usage.
-    const deviceKey = (await crypto.subtle.generateKey(
+    const originKey = (await crypto.subtle.generateKey(
       { name: 'AES-GCM', length: 256 },
       false,
       ['wrapKey', 'unwrapKey']
     )) as CryptoKey;
 
-    const { keyB64, ivB64 } = await cryptoService.wrapWithDeviceKey(
+    const { keyB64, ivB64 } = await cryptoService.wrapWithOriginKey(
       credentialsKey,
-      deviceKey
+      originKey,
+      new TextEncoder().encode('session-a')
     );
 
-    const unwrapped = await cryptoService.unwrapWithDeviceKey(
-      deviceKey,
-      keyB64,
-      ivB64
-    );
-
-    // Verify the unwrapped key can decrypt data encrypted by the original.
-    const plaintext = 'device-key-round-trip';
-    const encrypted = await cryptoService.encryptCredentials(
-      credentialsKey,
-      plaintext
-    );
-    const decrypted = await cryptoService.decryptCredentials(
-      unwrapped,
-      encrypted.ciphertextB64,
-      encrypted.ivB64
-    );
-
-    expect(decrypted).toBe(plaintext);
+    await expect(
+      cryptoService.unwrapWithOriginKey(
+        originKey,
+        keyB64,
+        ivB64,
+        new TextEncoder().encode('session-b')
+      )
+    ).rejects.toThrow('Origin key unwrapping failed');
   });
 
   it('produces different ciphertexts for the same plaintext', async () => {
