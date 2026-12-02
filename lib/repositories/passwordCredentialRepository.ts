@@ -41,6 +41,7 @@ export class PasswordCredentialRepository extends BaseCredentialRepository {
     }
 
     // Load salt and cipher from localStorage directly
+    const storedAtStart = this.readStored();
     const salt = this.get('salt');
     const cipher = this.get('cipher');
 
@@ -51,10 +52,20 @@ export class PasswordCredentialRepository extends BaseCredentialRepository {
       cipher
     });
 
-    // If first time (no salt), store salt and test cipher
+    // If first time (no salt), store salt and test cipher. They are written
+    // together because a salt without its test cipher can never be unlocked.
     if (!salt) {
-      this.set('salt', this.encryption.getSalt());
-      this.set('cipher', this.encryption.createTestCipher());
+      const testCipher = await this.encryption.createTestCipher();
+
+      // Deriving the key takes a while, and another tab can store a record of
+      // its own in that time. Writing a salt and test cipher over it would
+      // leave that record's credentials unreadable.
+      if (this.readStored() !== storedAtStart) {
+        this.encryption.lock();
+        throw new Error('Stored credentials changed during unlock');
+      }
+
+      this.setAll({ salt: this.encryption.getSalt(), cipher: testCipher });
     }
   }
 

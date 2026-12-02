@@ -149,6 +149,34 @@ export abstract class BaseCredentialRepository implements CredentialRepository {
   }
 
   /**
+   * Read the record exactly as it is in storage right now, bypassing the copy
+   * kept in memory.
+   */
+  protected readStored(): string | undefined {
+    if (typeof globalThis.localStorage === 'undefined') return;
+
+    return globalThis.localStorage.getItem(this.storageKey) ?? undefined;
+  }
+
+  /**
+   * Set several credentials with a single write to storage, so the record
+   * never holds only some of them. If the write fails, nothing changes.
+   */
+  protected setAll(values: Record<string, string>): void {
+    const previous = new Map(this.loadedCredentials);
+    Object.entries(values).forEach(([key, value]) => {
+      this.credentials.set(key, value);
+    });
+
+    try {
+      this.save();
+    } catch (error) {
+      this.credentials = previous;
+      throw error;
+    }
+  }
+
+  /**
    * Remove a credential by key
    */
   protected remove(key: string): void {

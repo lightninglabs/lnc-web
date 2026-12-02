@@ -1,13 +1,70 @@
-import { beforeEach, describe, expect, it } from 'vitest';
-import { createTestCipher, generateSalt } from '../util/encryption';
+import { webcrypto } from 'node:crypto';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi
+} from 'vitest';
+import {
+  createTestCipher,
+  encrypt as encryptLegacy,
+  generateSalt,
+  verifyTestCipher
+} from '../util/encryption';
 import { PasswordEncryptionService } from './passwordEncryptionService';
 
+// Every value written by crypto-js in its passphrase mode starts with the
+// base64 encoding of "Salted__".
+const LEGACY_PREFIX = 'U2FsdGVkX1';
+
 describe('PasswordEncryptionService', () => {
+  const setupCrypto = globalThis.crypto;
   let service: PasswordEncryptionService;
+
+  // Use real Web Crypto API from Node.js so key derivation and AES-GCM are
+  // not mocked.
+  beforeAll(() => {
+    Object.defineProperty(globalThis, 'crypto', {
+      value: webcrypto,
+      writable: true
+    });
+  });
+
+  afterAll(() => {
+    Object.defineProperty(globalThis, 'crypto', {
+      value: setupCrypto,
+      writable: true
+    });
+  });
 
   beforeEach(() => {
     service = new PasswordEncryptionService();
   });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /**
+   * Unlock a fresh service against the record another service created.
+   */
+  const unlockExisting = async (
+    source: PasswordEncryptionService,
+    password: string
+  ) => {
+    const next = new PasswordEncryptionService();
+    await next.unlock({
+      method: 'password',
+      password,
+      salt: source.getSalt(),
+      cipher: await source.createTestCipher()
+    });
+    return next;
+  };
 
   describe('constructor', () => {
     it('should create a locked service when no password is provided', () => {
@@ -21,29 +78,100 @@ describe('PasswordEncryptionService', () => {
       expect(service.isUnlocked).toBe(true);
     });
 
-    it('should unlock with existing salt and cipher', async () => {
-      const password = 'testPassword';
-      const salt = generateSalt();
-      const cipher = createTestCipher(password, salt);
+    it('should derive the key with PBKDF2-SHA256 at 600,000 iterations', async () => {
+      const deriveKey = vi.spyOn(crypto.subtle, 'deriveKey');
 
-      await service.unlock({ method: 'password', password, salt, cipher });
-      expect(service.isUnlocked).toBe(true);
+      await service.unlock({ method: 'password', password: 'testPassword' });
+
+      expect(deriveKey).toHaveBeenCalledTimes(1);
+      expect(deriveKey).toHaveBeenCalledWith(
+        {
+          name: 'PBKDF2',
+          hash: 'SHA-256',
+          salt: new TextEncoder().encode(service.getSalt()),
+          iterations: 600_000
+        },
+        expect.anything(),
+        { name: 'AES-GCM', length: 256 },
+        false,
+        ['encrypt', 'decrypt']
+      );
+    });
+
+    it('should unlock with existing salt and cipher', async () => {
+      await service.unlock({ method: 'password', password: 'testPassword' });
+
+      const next = await unlockExisting(service, 'testPassword');
+
+      expect(next.isUnlocked).toBe(true);
+    });
+
+    it('should fall back to the LNC format when the key cannot be derived', async () => {
+      vi.spyOn(crypto.subtle, 'deriveKey').mockRejectedValue(
+        new Error('derive failed')
+      );
+
+      await service.unlock({ method: 'password', password: 'testPassword' });
+
+      const encrypted = await service.encrypt('myLocalKey');
+      expect(encrypted.startsWith(LEGACY_PREFIX)).toBe(true);
+      await expect(service.decrypt(encrypted)).resolves.toBe('myLocalKey');
+    });
+
+    it('should not unlock a current record when the key cannot be derived', async () => {
+      await service.unlock({ method: 'password', password: 'testPassword' });
+      const salt = service.getSalt();
+      const cipher = await service.createTestCipher();
+      vi.spyOn(crypto.subtle, 'deriveKey').mockRejectedValue(
+        new Error('derive failed')
+      );
+
+      const next = new PasswordEncryptionService();
+      await expect(
+        next.unlock({
+          method: 'password',
+          password: 'testPassword',
+          salt,
+          cipher
+        })
+      ).rejects.toThrow('derive failed');
+      expect(next.isUnlocked).toBe(false);
     });
 
     it('should throw error for invalid password with existing cipher', async () => {
-      const correctPassword = 'correctPassword';
-      const wrongPassword = 'wrongPassword';
-      const salt = generateSalt();
-      const cipher = createTestCipher(correctPassword, salt);
+      await service.unlock({ method: 'password', password: 'correctPassword' });
+
+      await expect(unlockExisting(service, 'wrongPassword')).rejects.toThrow(
+        'Invalid password'
+      );
+    });
+
+    it('should throw error when a salt is stored without a cipher', async () => {
+      await expect(
+        service.unlock({
+          method: 'password',
+          password: 'testPassword',
+          salt: generateSalt()
+        })
+      ).rejects.toThrow('Stored password data is incomplete');
+      expect(service.isUnlocked).toBe(false);
+    });
+
+    it('should keep the current key when a later unlock fails', async () => {
+      await service.unlock({ method: 'password', password: 'correctPassword' });
+      const encrypted = await service.encrypt('secret');
 
       await expect(
         service.unlock({
           method: 'password',
-          password: wrongPassword,
-          salt,
-          cipher
+          password: 'wrongPassword',
+          salt: service.getSalt(),
+          cipher: await service.createTestCipher()
         })
       ).rejects.toThrow('Invalid password');
+
+      expect(service.isUnlocked).toBe(true);
+      await expect(service.decrypt(encrypted)).resolves.toBe('secret');
     });
 
     it('should throw error if password is missing', async () => {
@@ -74,6 +202,44 @@ describe('PasswordEncryptionService', () => {
       expect(decrypted).toBe(plaintext);
     });
 
+    it('should mark encrypted values with the format prefix', async () => {
+      const encrypted = await service.encrypt('Hello, World!');
+      expect(encrypted.startsWith('v2:')).toBe(true);
+    });
+
+    it('should produce a different ciphertext each time', async () => {
+      const first = await service.encrypt('Hello, World!');
+      const second = await service.encrypt('Hello, World!');
+      expect(first).not.toBe(second);
+    });
+
+    it('should decrypt data after unlocking again with the same password', async () => {
+      const encrypted = await service.encrypt('Hello, World!');
+
+      const next = await unlockExisting(service, 'testPassword');
+
+      await expect(next.decrypt(encrypted)).resolves.toBe('Hello, World!');
+    });
+
+    it('should return exactly the string that was encrypted', async () => {
+      // A leading byte order mark is dropped by a default TextDecoder.
+      const plaintext = '\uFEFFmailbox.example.com:443';
+
+      const decrypted = await service.decrypt(await service.encrypt(plaintext));
+
+      expect(decrypted).toBe(plaintext);
+    });
+
+    it('should reject data that was modified after encryption', async () => {
+      const encrypted = await service.encrypt('Hello, World!');
+      const last = encrypted.at(-1) === 'A' ? 'B' : 'A';
+      const modified = encrypted.slice(0, -1) + last;
+
+      await expect(service.decrypt(modified)).rejects.toThrow(
+        'Password decryption failed'
+      );
+    });
+
     it('should throw error when encrypting while locked', async () => {
       service.lock();
       await expect(service.encrypt('test')).rejects.toThrow(
@@ -87,6 +253,154 @@ describe('PasswordEncryptionService', () => {
       await expect(service.decrypt(encrypted)).rejects.toThrow(
         'Encryption service is locked. Call unlock() first.'
       );
+    });
+  });
+
+  describe('records written by the LNC class', () => {
+    const password = 'testPassword';
+    let salt: string;
+    let cipher: string;
+
+    beforeEach(() => {
+      salt = generateSalt();
+      cipher = createTestCipher(password, salt);
+    });
+
+    it('should unlock with the stored salt and cipher', async () => {
+      await service.unlock({ method: 'password', password, salt, cipher });
+      expect(service.isUnlocked).toBe(true);
+    });
+
+    it('should throw error for invalid password', async () => {
+      await expect(
+        service.unlock({
+          method: 'password',
+          password: 'wrongPassword',
+          salt,
+          cipher
+        })
+      ).rejects.toThrow('Invalid password');
+    });
+
+    it('should decrypt stored values', async () => {
+      const stored = encryptLegacy('myLocalKey', password, salt);
+
+      await service.unlock({ method: 'password', password, salt, cipher });
+
+      await expect(service.decrypt(stored)).resolves.toBe('myLocalKey');
+    });
+
+    it('should encrypt new values in the current format', async () => {
+      await service.unlock({ method: 'password', password, salt, cipher });
+
+      const encrypted = await service.encrypt('myLocalKey');
+
+      expect(encrypted.startsWith('v2:')).toBe(true);
+      await expect(service.decrypt(encrypted)).resolves.toBe('myLocalKey');
+    });
+
+    it('should create the test cipher in the current format', async () => {
+      await service.unlock({ method: 'password', password, salt, cipher });
+
+      const next = await unlockExisting(service, password);
+
+      expect((await service.createTestCipher()).startsWith('v2:')).toBe(true);
+      expect(next.isUnlocked).toBe(true);
+    });
+
+    it('should stay readable when the new key cannot be derived', async () => {
+      const stored = encryptLegacy('myLocalKey', password, salt);
+      vi.spyOn(crypto.subtle, 'deriveKey').mockRejectedValue(
+        new Error('derive failed')
+      );
+
+      await service.unlock({ method: 'password', password, salt, cipher });
+
+      expect(service.isUnlocked).toBe(true);
+      await expect(service.decrypt(stored)).resolves.toBe('myLocalKey');
+      // Nothing can be re-encrypted, so the record stays as it is.
+      expect(service.canUpgrade(stored)).toBe(false);
+      expect((await service.encrypt('value')).startsWith(LEGACY_PREFIX)).toBe(
+        true
+      );
+    });
+
+    it('should report which stored values can be upgraded', async () => {
+      const stored = encryptLegacy('myLocalKey', password, salt);
+
+      await service.unlock({ method: 'password', password, salt, cipher });
+
+      expect(service.canUpgrade(stored)).toBe(true);
+      expect(service.canUpgrade(cipher)).toBe(true);
+      expect(service.canUpgrade(await service.encrypt('myLocalKey'))).toBe(
+        false
+      );
+      expect(service.canUpgrade('mailbox.example.com:443')).toBe(false);
+    });
+
+    it('should not upgrade or decrypt them after unlocking a current record', async () => {
+      const stored = encryptLegacy('myLocalKey', password, salt);
+      await service.unlock({ method: 'password', password });
+
+      expect(service.canUpgrade(stored)).toBe(false);
+      await expect(service.decrypt(stored)).rejects.toThrow(
+        'Password decryption failed'
+      );
+    });
+  });
+
+  describe('without Web Crypto', () => {
+    const password = 'testPassword';
+
+    // Web Crypto is missing outside secure contexts. The Vitest setup file
+    // provides a crypto object without `subtle`, which matches that case.
+    beforeEach(() => {
+      Object.defineProperty(globalThis, 'crypto', {
+        value: setupCrypto,
+        writable: true
+      });
+    });
+
+    afterEach(() => {
+      Object.defineProperty(globalThis, 'crypto', {
+        value: webcrypto,
+        writable: true
+      });
+    });
+
+    it('should keep writing the LNC format for a new record', async () => {
+      await service.unlock({ method: 'password', password });
+
+      const encrypted = await service.encrypt('myLocalKey');
+      const cipher = await service.createTestCipher();
+
+      expect(encrypted.startsWith(LEGACY_PREFIX)).toBe(true);
+      await expect(service.decrypt(encrypted)).resolves.toBe('myLocalKey');
+      expect(verifyTestCipher(cipher, password, service.getSalt())).toBe(true);
+    });
+
+    it('should unlock a record in the LNC format without upgrading it', async () => {
+      const salt = generateSalt();
+      const cipher = createTestCipher(password, salt);
+      const stored = encryptLegacy('myLocalKey', password, salt);
+
+      await service.unlock({ method: 'password', password, salt, cipher });
+
+      expect(service.isUnlocked).toBe(true);
+      expect(service.canUpgrade(stored)).toBe(false);
+      await expect(service.decrypt(stored)).resolves.toBe('myLocalKey');
+    });
+
+    it('should refuse to unlock a record in the current format', async () => {
+      await expect(
+        service.unlock({
+          method: 'password',
+          password,
+          salt: generateSalt(),
+          cipher: 'v2:AAAA'
+        })
+      ).rejects.toThrow('Web Crypto is not available');
+      expect(service.isUnlocked).toBe(false);
     });
   });
 
@@ -136,13 +450,13 @@ describe('PasswordEncryptionService', () => {
   describe('createTestCipher', () => {
     it('should create a test cipher when unlocked', async () => {
       await service.unlock({ method: 'password', password: 'testPassword' });
-      const cipher = service.createTestCipher();
+      const cipher = await service.createTestCipher();
       expect(cipher).toBeDefined();
       expect(typeof cipher).toBe('string');
     });
 
-    it('should throw error when locked', () => {
-      expect(() => service.createTestCipher()).toThrow(
+    it('should throw error when locked', async () => {
+      await expect(service.createTestCipher()).rejects.toThrow(
         'No password/salt available - unlock first'
       );
     });
