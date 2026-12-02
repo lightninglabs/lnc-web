@@ -539,7 +539,9 @@ describe('AuthenticationCoordinator', () => {
       getStrategy: vi.fn().mockReturnValue(sessionStrategy)
     } as unknown as StrategyManager;
     const cache = new CredentialCache();
-    const sessionCoordinator = createSessionCoordinator();
+    const sessionCoordinator = createSessionCoordinator({
+      hasActiveSession: true
+    } as never);
 
     const coordinator = new AuthenticationCoordinator(
       strategyManager,
@@ -557,6 +559,40 @@ describe('AuthenticationCoordinator', () => {
 
     expect(result).toBe(true);
     expect(sessionStrategy.unlock).not.toHaveBeenCalled();
+    expect(cache.get('localKey')).toBe('local');
+  });
+
+  it('rejects unlock({session}) once the restored session has expired', async () => {
+    const sessionStrategy = createStrategy('session');
+    // The strategy cannot restore an expired session.
+    sessionStrategy.unlock.mockResolvedValue(false);
+
+    const strategyManager = {
+      getStrategy: vi.fn().mockReturnValue(sessionStrategy)
+    } as unknown as StrategyManager;
+    const cache = new CredentialCache();
+    const sessionCoordinator = createSessionCoordinator({
+      hasActiveSession: true
+    } as never);
+
+    const coordinator = new AuthenticationCoordinator(
+      strategyManager,
+      cache,
+      sessionCoordinator
+    );
+
+    await (coordinator as unknown as { initializeCachePromise: Promise<void> })
+      .initializeCachePromise;
+
+    // The page stays open until the session expires.
+    (sessionCoordinator as { hasActiveSession: boolean }).hasActiveSession =
+      false;
+
+    const result = await coordinator.unlock({ method: 'session' });
+
+    expect(result).toBe(false);
+    expect(sessionStrategy.unlock).toHaveBeenCalledTimes(1);
+    // Credentials loaded earlier stay in memory for the open connection.
     expect(cache.get('localKey')).toBe('local');
   });
 
@@ -824,6 +860,39 @@ describe('AuthenticationCoordinator', () => {
 
       expect(sessionCoordinator.createSession).not.toHaveBeenCalled();
     });
+  });
+
+  it('unlocks through the session strategy after pairing replaced a restored session', async () => {
+    const sessionStrategy = createStrategy('session');
+    const strategyManager = {
+      getStrategy: vi.fn().mockReturnValue(sessionStrategy)
+    } as unknown as StrategyManager;
+    const cache = new CredentialCache();
+    const sessionCoordinator = createSessionCoordinator({
+      hasActiveSession: true
+    } as never);
+
+    const coordinator = new AuthenticationCoordinator(
+      strategyManager,
+      cache,
+      sessionCoordinator
+    );
+
+    await (coordinator as unknown as { initializeCachePromise: Promise<void> })
+      .initializeCachePromise;
+
+    // pair() stores a session for the new pairing.
+    coordinator.beginPairing();
+    await coordinator.createSessionAfterConnection();
+    expect(sessionCoordinator.createSession).toHaveBeenCalledTimes(1);
+
+    // A session login afterwards must end up unlocked and keep that session.
+    await expect(coordinator.unlock({ method: 'session' })).resolves.toBe(true);
+    expect(sessionStrategy.unlock).toHaveBeenCalledTimes(1);
+    expect(coordinator.isUnlocked).toBe(true);
+
+    await coordinator.createSessionAfterConnection();
+    expect(sessionCoordinator.createSession).toHaveBeenCalledTimes(1);
   });
 
   it('keeps a password strategy active when pairing begins', async () => {

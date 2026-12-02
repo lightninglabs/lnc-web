@@ -82,7 +82,19 @@ export class AuthenticationCoordinator {
       // This short-circuit is intentionally session-only. A password or passkey
       // unlock after a session restore is a deliberate strategy switch and
       // should proceed normally, replacing activeStrategy.
-      if (options.method === 'session' && this.sessionRestored) {
+      //
+      // The shortcut only applies while the session is still the active
+      // strategy. After a new pairing or a password or passkey unlock, a
+      // session login goes through the strategy so it becomes active again.
+      //
+      // A restored session can expire while the page stays open. That case
+      // falls through to the session strategy, which rejects it.
+      if (
+        options.method === 'session' &&
+        this.sessionRestored &&
+        this.activeStrategy?.method === 'session' &&
+        this.sessionCoordinator.hasActiveSession
+      ) {
         return true;
       }
 
