@@ -59,6 +59,8 @@ export interface ModernMockSetup {
     clearSession: Mock;
     persistCachedCredentials: Mock;
     createSessionAfterConnection: Mock;
+    beginPairing: Mock;
+    cancelPairing: Mock;
     waitForSessionRestoration: Mock;
     isUnlocked: boolean;
   };

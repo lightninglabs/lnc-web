@@ -27,6 +27,9 @@ const KEYS_TO_PERSIST: (keyof CredentialStore)[] = [
 export class AuthenticationCoordinator {
   private activeStrategy?: AuthStrategy;
   private sessionRestored = false;
+  // Set by a new pairing or a password or passkey unlock, and consumed by the
+  // connection that follows. A session is only created when this is set.
+  private needsNewSession = false;
   private initializeCachePromise?: Promise<void>;
 
   constructor(
@@ -58,6 +61,7 @@ export class AuthenticationCoordinator {
     this.credentialCache.clear();
     this.sessionCoordinator.clearSession();
     this.sessionRestored = false;
+    this.needsNewSession = false;
     this.activeStrategy = undefined;
     log.info('Cleared session state');
   }
@@ -97,6 +101,12 @@ export class AuthenticationCoordinator {
       this.activeStrategy = strategy;
 
       await this.loadCredentialsFromStrategy(strategy);
+
+      // The user just authenticated, so the next connection starts a new
+      // session. A session unlock is not a new authentication. It puts the
+      // session's own credentials back, so a session still owed from earlier
+      // has nothing new to store and is dropped.
+      this.needsNewSession = strategy.method !== 'session';
 
       return true;
     } catch (error) {
@@ -173,10 +183,43 @@ export class AuthenticationCoordinator {
   }
 
   /**
+   * Mark the cached credentials as coming from a new pairing instead of the
+   * restored session, so the connection that follows stores a session for
+   * them. Without this the restored session would be kept and a reload would
+   * bring back the previous pairing.
+   */
+  beginPairing(): void {
+    this.needsNewSession = true;
+
+    if (this.activeStrategy?.method === 'session') {
+      this.activeStrategy = undefined;
+    }
+  }
+
+  /**
+   * Undo beginPairing() for a pairing that did not connect. A pairing that
+   * failed is not an authentication, so the next connection must not store a
+   * session for it.
+   */
+  cancelPairing(): void {
+    this.needsNewSession = false;
+  }
+
+  /**
    * Create a new session from the current CredentialCache contents.
    * Only creates the session — does not persist credentials to a strategy.
+   *
+   * A session is only created for the first connection after a new pairing
+   * or a password or passkey unlock. A session login, or a reconnect on a
+   * page that is already authenticated, keeps the stored session. Replacing
+   * it would restart its lifetime and refresh count without the user
+   * authenticating again.
    */
   async createSessionAfterConnection(): Promise<void> {
+    if (!this.needsNewSession) {
+      return;
+    }
+
     if (this.sessionCoordinator.isSessionAvailable) {
       await this.sessionCoordinator.createSession({
         localKey: this.getCachedCredential('localKey'),
@@ -185,6 +228,10 @@ export class AuthenticationCoordinator {
         serverHost: this.getCachedCredential('serverHost')
       });
     }
+
+    // Only cleared once the session is stored, so a failed attempt is tried
+    // again on the next connection.
+    this.needsNewSession = false;
   }
 
   /**

@@ -604,11 +604,273 @@ describe('AuthenticationCoordinator', () => {
       sessionCoordinator
     );
 
+    // A session is only created after a new pairing or unlock.
+    coordinator.beginPairing();
+
     await coordinator.createSessionAfterConnection();
 
     // createSessionAfterConnection only creates the session — no strategy persistence.
     expect(strategy.setCredential).not.toHaveBeenCalled();
     expect(sessionCoordinator.createSession).toHaveBeenCalled();
+  });
+
+  it('keeps the restored session after connecting with it', async () => {
+    const sessionStrategy = createStrategy('session');
+    const strategyManager = {
+      getStrategy: vi.fn().mockReturnValue(sessionStrategy)
+    } as unknown as StrategyManager;
+    const cache = new CredentialCache();
+    const sessionCoordinator = createSessionCoordinator();
+
+    const coordinator = new AuthenticationCoordinator(
+      strategyManager,
+      cache,
+      sessionCoordinator
+    );
+
+    // Wait for auto-restore to complete so the session is the active strategy.
+    await (coordinator as unknown as { initializeCachePromise: Promise<void> })
+      .initializeCachePromise;
+
+    await coordinator.createSessionAfterConnection();
+
+    // Replacing the session here would restart its lifetime and refresh count.
+    expect(sessionCoordinator.createSession).not.toHaveBeenCalled();
+  });
+
+  it('keeps the session after connecting with a session unlock', async () => {
+    const sessionStrategy = createStrategy('session');
+    const strategyManager = {
+      getStrategy: vi.fn().mockReturnValue(sessionStrategy)
+    } as unknown as StrategyManager;
+    const cache = new CredentialCache();
+    const sessionCoordinator = createSessionCoordinator({
+      tryAutoRestore: vi.fn().mockResolvedValue(undefined)
+    } as never);
+
+    const coordinator = new AuthenticationCoordinator(
+      strategyManager,
+      cache,
+      sessionCoordinator
+    );
+
+    await expect(coordinator.unlock({ method: 'session' })).resolves.toBe(true);
+    await coordinator.createSessionAfterConnection();
+
+    expect(sessionCoordinator.createSession).not.toHaveBeenCalled();
+  });
+
+  it('creates a new session after pairing replaces a restored session', async () => {
+    const sessionStrategy = createStrategy('session');
+    const strategyManager = {
+      getStrategy: vi.fn().mockReturnValue(sessionStrategy)
+    } as unknown as StrategyManager;
+    const cache = new CredentialCache();
+    const sessionCoordinator = createSessionCoordinator();
+
+    const coordinator = new AuthenticationCoordinator(
+      strategyManager,
+      cache,
+      sessionCoordinator
+    );
+
+    await (coordinator as unknown as { initializeCachePromise: Promise<void> })
+      .initializeCachePromise;
+
+    // pair() replaces the restored credentials with the new pairing.
+    coordinator.beginPairing();
+    cache.set('pairingPhrase', 'new pairing');
+    await coordinator.createSessionAfterConnection();
+
+    expect(sessionCoordinator.createSession).toHaveBeenCalledWith(
+      expect.objectContaining({ pairingPhrase: 'new pairing' })
+    );
+  });
+
+  describe('session creation after a new authentication', () => {
+    const setup = async (
+      sessionOverrides?: Parameters<typeof createSessionCoordinator>[0]
+    ) => {
+      const passwordStrategy = createStrategy('password');
+      const strategyManager = {
+        getStrategy: vi.fn().mockReturnValue(passwordStrategy)
+      } as unknown as StrategyManager;
+      const sessionCoordinator = createSessionCoordinator({
+        tryAutoRestore: vi.fn().mockResolvedValue(undefined),
+        ...sessionOverrides
+      } as never);
+      const coordinator = new AuthenticationCoordinator(
+        strategyManager,
+        new CredentialCache(),
+        sessionCoordinator
+      );
+      await (
+        coordinator as unknown as { initializeCachePromise: Promise<void> }
+      ).initializeCachePromise;
+
+      return { coordinator, sessionCoordinator };
+    };
+
+    it('creates a session only on the first connection after a password unlock', async () => {
+      const { coordinator, sessionCoordinator } = await setup();
+      await coordinator.unlock({ method: 'password', password: 'pw' });
+
+      await coordinator.createSessionAfterConnection();
+      // A later reconnect must not replace the session, which would restart
+      // its lifetime without the user authenticating again.
+      await coordinator.createSessionAfterConnection();
+
+      expect(sessionCoordinator.createSession).toHaveBeenCalledTimes(1);
+    });
+
+    it('creates a new session after each password unlock', async () => {
+      const { coordinator, sessionCoordinator } = await setup();
+
+      await coordinator.unlock({ method: 'password', password: 'pw' });
+      await coordinator.createSessionAfterConnection();
+      await coordinator.unlock({ method: 'password', password: 'pw' });
+      await coordinator.createSessionAfterConnection();
+
+      expect(sessionCoordinator.createSession).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not create a session without a new authentication', async () => {
+      const { coordinator, sessionCoordinator } = await setup();
+
+      await coordinator.createSessionAfterConnection();
+
+      expect(sessionCoordinator.createSession).not.toHaveBeenCalled();
+    });
+
+    it('tries again on the next connection when creating the session failed', async () => {
+      const { coordinator, sessionCoordinator } = await setup();
+      sessionCoordinator.createSession.mockRejectedValueOnce(
+        new Error('session failed')
+      );
+      await coordinator.unlock({ method: 'password', password: 'pw' });
+
+      await expect(coordinator.createSessionAfterConnection()).rejects.toThrow(
+        'session failed'
+      );
+      await coordinator.createSessionAfterConnection();
+
+      expect(sessionCoordinator.createSession).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not create a session once the session state has been cleared', async () => {
+      const { coordinator, sessionCoordinator } = await setup();
+      await coordinator.unlock({ method: 'password', password: 'pw' });
+
+      coordinator.clearSession();
+      await coordinator.createSessionAfterConnection();
+
+      expect(sessionCoordinator.createSession).not.toHaveBeenCalled();
+    });
+
+    it('does not create a session after a pairing that failed', async () => {
+      const { coordinator, sessionCoordinator } = await setup();
+
+      coordinator.beginPairing();
+      // pair() reports that connecting failed.
+      coordinator.cancelPairing();
+      await coordinator.createSessionAfterConnection();
+
+      expect(sessionCoordinator.createSession).not.toHaveBeenCalled();
+    });
+
+    it('drops a pending session when the user logs in with a session instead', async () => {
+      const sessionStrategy = createStrategy('session');
+      const strategyManager = {
+        getStrategy: vi.fn().mockReturnValue(sessionStrategy),
+        lockAll: vi.fn()
+      } as unknown as StrategyManager;
+      const sessionCoordinator = createSessionCoordinator({
+        hasActiveSession: true
+      } as never);
+      const coordinator = new AuthenticationCoordinator(
+        strategyManager,
+        new CredentialCache(),
+        sessionCoordinator
+      );
+      await (
+        coordinator as unknown as { initializeCachePromise: Promise<void> }
+      ).initializeCachePromise;
+
+      // A new pairing was started on a page that had restored a session, and
+      // it never got as far as storing a session of its own.
+      coordinator.beginPairing();
+
+      // The session unlock puts the session's own credentials back, so the
+      // connection that follows has nothing new to store.
+      await expect(coordinator.unlock({ method: 'session' })).resolves.toBe(
+        true
+      );
+      await coordinator.createSessionAfterConnection();
+
+      expect(sessionCoordinator.createSession).not.toHaveBeenCalled();
+    });
+
+    it('does not create a session when the unlock failed', async () => {
+      const { coordinator, sessionCoordinator } = await setup();
+      const strategy = coordinator as unknown as {
+        strategyManager: {
+          getStrategy: () => ReturnType<typeof createStrategy>;
+        };
+      };
+      strategy.strategyManager.getStrategy().unlock.mockResolvedValue(false);
+
+      await coordinator.unlock({ method: 'password', password: 'wrong' });
+      await coordinator.createSessionAfterConnection();
+
+      expect(sessionCoordinator.createSession).not.toHaveBeenCalled();
+    });
+  });
+
+  it('keeps a password strategy active when pairing begins', async () => {
+    const passwordStrategy = createStrategy('password');
+    const strategyManager = {
+      getStrategy: vi.fn().mockReturnValue(passwordStrategy)
+    } as unknown as StrategyManager;
+    const coordinator = new AuthenticationCoordinator(
+      strategyManager,
+      new CredentialCache(),
+      createSessionCoordinator({
+        tryAutoRestore: vi.fn().mockResolvedValue(undefined)
+      } as never)
+    );
+
+    await coordinator.unlock({ method: 'password', password: 'pw' });
+    coordinator.beginPairing();
+
+    expect(coordinator.getActiveStrategy()).toBe(passwordStrategy);
+  });
+
+  it('creates a new session after a password unlock replaces a restored session', async () => {
+    const sessionStrategy = createStrategy('session');
+    const passwordStrategy = createStrategy('password');
+    const strategyManager = {
+      getStrategy: vi.fn((method: string) =>
+        method === 'session' ? sessionStrategy : passwordStrategy
+      )
+    } as unknown as StrategyManager;
+    const cache = new CredentialCache();
+    const sessionCoordinator = createSessionCoordinator();
+
+    const coordinator = new AuthenticationCoordinator(
+      strategyManager,
+      cache,
+      sessionCoordinator
+    );
+
+    await (coordinator as unknown as { initializeCachePromise: Promise<void> })
+      .initializeCachePromise;
+
+    await expect(
+      coordinator.unlock({ method: 'password', password: 'pw' })
+    ).resolves.toBe(true);
+    await coordinator.createSessionAfterConnection();
+
+    expect(sessionCoordinator.createSession).toHaveBeenCalledTimes(1);
   });
 
   it('does not create a session during unlock', async () => {
@@ -772,6 +1034,9 @@ describe('AuthenticationCoordinator', () => {
       sessionCoordinator
     );
 
+    // A session is only created after a new pairing or unlock.
+    coordinator.beginPairing();
+
     await coordinator.createSessionAfterConnection();
 
     expect(sessionCoordinator.createSession).toHaveBeenCalledWith(
@@ -801,6 +1066,9 @@ describe('AuthenticationCoordinator', () => {
       cache,
       sessionCoordinator
     );
+
+    // A session is only created after a new pairing or unlock.
+    coordinator.beginPairing();
 
     await coordinator.createSessionAfterConnection();
 
@@ -832,6 +1100,9 @@ describe('AuthenticationCoordinator', () => {
       cache,
       sessionCoordinator
     );
+
+    // A session is only created after a new pairing or unlock.
+    coordinator.beginPairing();
 
     await expect(coordinator.createSessionAfterConnection()).rejects.toThrow(
       'boom'

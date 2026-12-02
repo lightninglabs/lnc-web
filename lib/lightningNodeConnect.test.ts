@@ -56,6 +56,8 @@ vi.mock('./stores/authenticationCoordinator', () => {
     clearSession: vi.fn(),
     persistCachedCredentials: vi.fn().mockResolvedValue(undefined),
     createSessionAfterConnection: vi.fn().mockResolvedValue(undefined),
+    beginPairing: vi.fn(),
+    cancelPairing: vi.fn(),
     waitForSessionRestoration: vi.fn().mockResolvedValue(undefined),
     isUnlocked: false
   }));
@@ -409,6 +411,48 @@ describe('LightningNodeConnect', () => {
       expect(mocks.wasmManager.run).toHaveBeenCalled();
       expect(mocks.wasmManager.waitTilReady).toHaveBeenCalled();
       expect(mocks.wasmManager.connect).toHaveBeenCalled();
+    });
+
+    it('starts a new session for the pairing instead of keeping a restored one', async () => {
+      const lnc = new LightningNodeConnect();
+      const mocks = createModernMockSetup(lnc);
+
+      await lnc.pair(testData.pairingPhrase);
+
+      expect(mocks.authCoordinator.beginPairing).toHaveBeenCalledTimes(1);
+      // The restored session has to be given up before the connection is made,
+      // since that is when the session for this pairing is stored.
+      expect(
+        mocks.authCoordinator.beginPairing.mock.invocationCallOrder[0]
+      ).toBeLessThan(
+        mocks.authCoordinator.createSessionAfterConnection.mock
+          .invocationCallOrder[0]
+      );
+    });
+
+    it('cancels the pairing when connecting fails', async () => {
+      const lnc = new LightningNodeConnect();
+      const mocks = createModernMockSetup(lnc);
+      mocks.wasmManager.connect.mockRejectedValueOnce(
+        new Error('mailbox unreachable')
+      );
+
+      await expect(lnc.pair(testData.pairingPhrase)).rejects.toThrow(
+        'mailbox unreachable'
+      );
+
+      // Without this, the next connection would store a session for a
+      // pairing that never completed.
+      expect(mocks.authCoordinator.cancelPairing).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not cancel a pairing that connected', async () => {
+      const lnc = new LightningNodeConnect();
+      const mocks = createModernMockSetup(lnc);
+
+      await lnc.pair(testData.pairingPhrase);
+
+      expect(mocks.authCoordinator.cancelPairing).not.toHaveBeenCalled();
     });
 
     it('does not overwrite serverHost if already set', async () => {
