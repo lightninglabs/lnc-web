@@ -729,7 +729,8 @@ describe('AuthenticationCoordinator', () => {
     ) => {
       const passwordStrategy = createStrategy('password');
       const strategyManager = {
-        getStrategy: vi.fn().mockReturnValue(passwordStrategy)
+        getStrategy: vi.fn().mockReturnValue(passwordStrategy),
+        lockAll: vi.fn()
       } as unknown as StrategyManager;
       const sessionCoordinator = createSessionCoordinator({
         tryAutoRestore: vi.fn().mockResolvedValue(undefined),
@@ -1180,7 +1181,8 @@ describe('AuthenticationCoordinator', () => {
 
   it('clears session state', () => {
     const strategyManager = {
-      getStrategy: vi.fn().mockReturnValue(undefined)
+      getStrategy: vi.fn().mockReturnValue(undefined),
+      lockAll: vi.fn()
     } as unknown as StrategyManager;
     const cache = new CredentialCache();
     const sessionCoordinator = createSessionCoordinator();
@@ -1194,5 +1196,27 @@ describe('AuthenticationCoordinator', () => {
     coordinator.clearSession();
 
     expect(sessionCoordinator.clearSession).toHaveBeenCalled();
+  });
+
+  it('locks the strategies when the session state is cleared', async () => {
+    const passwordStrategy = createStrategy('password');
+    const strategyManager = {
+      getStrategy: vi.fn().mockReturnValue(passwordStrategy),
+      lockAll: vi.fn()
+    } as unknown as StrategyManager & { lockAll: ReturnType<typeof vi.fn> };
+    const coordinator = new AuthenticationCoordinator(
+      strategyManager,
+      new CredentialCache(),
+      createSessionCoordinator({
+        tryAutoRestore: vi.fn().mockResolvedValue(undefined)
+      } as never)
+    );
+    await coordinator.unlock({ method: 'password', password: 'pw' });
+
+    coordinator.clearSession();
+
+    // Without this the strategy would keep its key and could still decrypt
+    // the stored credentials after a logout.
+    expect(strategyManager.lockAll).toHaveBeenCalledTimes(1);
   });
 });

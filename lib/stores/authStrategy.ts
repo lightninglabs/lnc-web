@@ -30,6 +30,12 @@ export interface AuthStrategy {
   /** Clear the strategy's state */
   clear(): void;
 
+  /**
+   * Drop the key material held in memory without touching stored
+   * credentials. Only implemented by strategies that hold a key.
+   */
+  lock?(): void;
+
   /** Strategy-specific methods that may be implemented */
   hasStoredAuthData?(): boolean; // For passkeys
   getCredentialId?(): string | undefined; // For passkeys

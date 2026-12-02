@@ -86,6 +86,15 @@ export class StrategyManager {
   }
 
   /**
+   * Lock every strategy that holds a key in memory, leaving stored
+   * credentials in place
+   */
+  lockAll(): void {
+    this.strategies.forEach((strategy) => strategy.lock?.());
+    log.info('Locked all strategies');
+  }
+
+  /**
    * Clear all strategies
    */
   clearAll(): void {

@@ -123,5 +123,14 @@ export class PasskeyStrategy implements AuthStrategy {
    */
   clear(): void {
     this.repository.clear();
+    this.lock();
+  }
+
+  /**
+   * Drop the key held in memory. Stored credentials stay in place and need a
+   * new unlock to be read again.
+   */
+  lock(): void {
+    this.repository.lock();
   }
 }

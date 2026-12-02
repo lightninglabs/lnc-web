@@ -55,11 +55,13 @@ export class AuthenticationCoordinator {
   }
 
   /**
-   * Clear the auth state
+   * Clear the auth state. The strategies are locked as well, so the stored
+   * credentials can't be decrypted again without a new unlock.
    */
   clearSession(): void {
     this.credentialCache.clear();
     this.sessionCoordinator.clearSession();
+    this.strategyManager.lockAll();
     this.sessionRestored = false;
     this.needsNewSession = false;
     this.activeStrategy = undefined;
