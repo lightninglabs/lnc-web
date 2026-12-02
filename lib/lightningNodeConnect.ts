@@ -310,6 +310,10 @@ export default class LightningNodeConnect {
   /**
    * Unlock the auth stack. Only authenticates and hydrates in-memory auth
    * state — does not persist credentials or create sessions.
+   *
+   * A password unlock can still write to storage. It stores the salt and
+   * test cipher the first time a password is used, and it re-encrypts
+   * credentials that are stored in the format the `LNC` class writes.
    */
   async unlock(options: UnlockOptions): Promise<boolean> {
     return this._authCoordinator.unlock(options);

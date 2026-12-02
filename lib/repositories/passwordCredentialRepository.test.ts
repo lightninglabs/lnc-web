@@ -230,6 +230,49 @@ describe('PasswordCredentialRepository', () => {
       );
     });
 
+    it('should re-encrypt the stored values in the current format', async () => {
+      const legacy = createLegacyRecord();
+
+      await repository.unlock({ method: 'password', password });
+
+      const record = readRecord();
+      for (const key of ['cipher', 'pairingPhrase', 'localKey', 'remoteKey']) {
+        expect(legacy[key].startsWith(LEGACY_PREFIX)).toBe(true);
+        expect(record[key].startsWith('v2:')).toBe(true);
+      }
+      // The salt is reused and values that were never encrypted are left alone.
+      expect(record.salt).toBe(legacy.salt);
+      expect(record.serverHost).toBe('mailbox.example.com:443');
+    });
+
+    it('should stop keeping the password once every value is re-encrypted', async () => {
+      const legacy = createLegacyRecord();
+      const forget = vi.spyOn(encryptionService, 'forgetLegacyPassword');
+
+      await repository.unlock({ method: 'password', password });
+
+      expect(forget).toHaveBeenCalledTimes(1);
+      expect(encryptionService.canUpgrade(legacy.localKey)).toBe(false);
+      // The credentials are still readable through the derived key.
+      expect(await repository.getCredential('localKey')).toBe('legacyLocalKey');
+    });
+
+    it('should unlock and read the record again after it is re-encrypted', async () => {
+      createLegacyRecord();
+      await repository.unlock({ method: 'password', password });
+
+      const reloaded = createRepository();
+      await reloaded.unlock({ method: 'password', password });
+
+      expect(await reloaded.getCredential('pairingPhrase')).toBe(
+        'legacy pairing phrase'
+      );
+      expect(await reloaded.getCredential('localKey')).toBe('legacyLocalKey');
+      await expect(
+        createRepository().unlock({ method: 'password', password: 'wrong' })
+      ).rejects.toThrow('Invalid password');
+    });
+
     it('should reject a wrong password and leave the record unchanged', async () => {
       const legacy = createLegacyRecord();
 
@@ -238,6 +281,184 @@ describe('PasswordCredentialRepository', () => {
       ).rejects.toThrow('Invalid password');
 
       expect(readRecord()).toEqual(legacy);
+    });
+
+    it('should leave values it cannot read untouched', async () => {
+      const legacy = createLegacyRecord();
+      const unreadable = `${LEGACY_PREFIX}not-a-real-value`;
+      localStorage.setItem(
+        storageKey,
+        JSON.stringify({
+          ...legacy,
+          remoteKey: unreadable,
+          passkeyCredentialId: 'credential-id'
+        })
+      );
+
+      await repository.unlock({ method: 'password', password });
+
+      const record = readRecord();
+      expect(record.remoteKey).toBe(unreadable);
+      expect(record.passkeyCredentialId).toBe('credential-id');
+      expect(record.localKey.startsWith('v2:')).toBe(true);
+      expect(await repository.getCredential('remoteKey')).toBeUndefined();
+
+      // The test cipher keeps its format while a value is still in the LNC
+      // format. Replacing it would make that value unreadable for good.
+      expect(record.cipher).toBe(legacy.cipher);
+    });
+
+    it('should still read a value on the next unlock when reading it failed once', async () => {
+      createLegacyRecord();
+      const decrypt = encryptionService.decrypt.bind(encryptionService);
+      let failedOnce = false;
+      vi.spyOn(encryptionService, 'decrypt').mockImplementation(
+        async (data) => {
+          if (!failedOnce) {
+            failedOnce = true;
+            throw new Error('decrypt failed');
+          }
+          return decrypt(data);
+        }
+      );
+
+      await repository.unlock({ method: 'password', password });
+
+      const reloaded = createRepository();
+      await reloaded.unlock({ method: 'password', password });
+
+      expect(await reloaded.getCredential('localKey')).toBe('legacyLocalKey');
+      expect(await reloaded.getCredential('remoteKey')).toBe('legacyRemoteKey');
+      expect(await reloaded.getCredential('pairingPhrase')).toBe(
+        'legacy pairing phrase'
+      );
+      expect(readRecord().cipher.startsWith('v2:')).toBe(true);
+    });
+
+    it('should retry on the next unlock when a value could not be saved', async () => {
+      const legacy = createLegacyRecord();
+      const forget = vi.spyOn(encryptionService, 'forgetLegacyPassword');
+      vi.spyOn(encryptionService, 'encrypt').mockRejectedValueOnce(
+        new Error('encrypt failed')
+      );
+
+      await repository.unlock({ method: 'password', password });
+
+      // The unlock still succeeds and every credential is readable.
+      expect(repository.isUnlocked).toBe(true);
+      expect(await repository.getCredential('localKey')).toBe('legacyLocalKey');
+      expect(await repository.getCredential('remoteKey')).toBe(
+        'legacyRemoteKey'
+      );
+
+      // The password is still needed for the value that was left behind.
+      expect(forget).not.toHaveBeenCalled();
+
+      // The test cipher keeps its format until every value has been
+      // re-encrypted, so the next unlock can still read what is left.
+      const partial = readRecord();
+      const pending = Object.keys(partial).filter((key) =>
+        partial[key].startsWith(LEGACY_PREFIX)
+      );
+      expect(pending).toHaveLength(2);
+      expect(partial.cipher).toBe(legacy.cipher);
+
+      const reloaded = createRepository();
+      await reloaded.unlock({ method: 'password', password });
+
+      const record = readRecord();
+      for (const key of ['cipher', 'pairingPhrase', 'localKey', 'remoteKey']) {
+        expect(record[key].startsWith('v2:')).toBe(true);
+      }
+      expect(await reloaded.getCredential('remoteKey')).toBe('legacyRemoteKey');
+    });
+
+    it('should keep the unlock working when the test cipher cannot be replaced', async () => {
+      const legacy = createLegacyRecord();
+      vi.spyOn(encryptionService, 'createTestCipher').mockRejectedValueOnce(
+        new Error('cipher failed')
+      );
+
+      await repository.unlock({ method: 'password', password });
+
+      expect(repository.isUnlocked).toBe(true);
+      expect(readRecord().cipher).toBe(legacy.cipher);
+      expect(await repository.getCredential('localKey')).toBe('legacyLocalKey');
+    });
+
+    it('should not write the record back after another tab cleared it', async () => {
+      createLegacyRecord();
+      // Load the record, as getAuthenticationInfo() does before any unlock.
+      expect(repository.hasStoredAuthData).toBe(true);
+
+      // Another tab forgets the node.
+      localStorage.removeItem(storageKey);
+
+      await repository.unlock({ method: 'password', password });
+
+      expect(localStorage.getItem(storageKey)).toBeNull();
+    });
+
+    it('should not overwrite a record another tab replaced', async () => {
+      createLegacyRecord();
+      expect(repository.hasStoredAuthData).toBe(true);
+
+      // Another tab forgets the node and stores a different one.
+      localStorage.removeItem(storageKey);
+      const other = createRepository();
+      await other.unlock({ method: 'password', password: 'otherPassword' });
+      await other.setCredential('localKey', 'otherLocalKey');
+      const replaced = localStorage.getItem(storageKey);
+
+      await repository.unlock({ method: 'password', password });
+
+      expect(localStorage.getItem(storageKey)).toBe(replaced);
+    });
+
+    it('should not write the record back when it is cleared during the upgrade', async () => {
+      createLegacyRecord();
+      const encrypt = encryptionService.encrypt.bind(encryptionService);
+      vi.spyOn(encryptionService, 'encrypt').mockImplementation(
+        async (data) => {
+          // Another tab forgets the node while values are being re-encrypted.
+          localStorage.removeItem(storageKey);
+          return encrypt(data);
+        }
+      );
+
+      await repository.unlock({ method: 'password', password });
+
+      expect(repository.isUnlocked).toBe(true);
+      expect(localStorage.getItem(storageKey)).toBeNull();
+    });
+
+    it('should upgrade with a single write', async () => {
+      createLegacyRecord();
+      vi.mocked(localStorage.setItem).mockClear();
+
+      await repository.unlock({ method: 'password', password });
+
+      const writes = vi
+        .mocked(localStorage.setItem)
+        .mock.calls.filter(([key]) => key === storageKey);
+      expect(writes).toHaveLength(1);
+      expect(readRecord().cipher.startsWith('v2:')).toBe(true);
+    });
+
+    it('should still unlock when the record holds a value that is not a string', async () => {
+      const legacy = createLegacyRecord();
+      localStorage.setItem(
+        storageKey,
+        JSON.stringify({ ...legacy, metadata: { added: 'elsewhere' } })
+      );
+
+      await repository.unlock({ method: 'password', password });
+
+      expect(repository.isUnlocked).toBe(true);
+      expect(await repository.getCredential('localKey')).toBe('legacyLocalKey');
+      const record = readRecord() as Record<string, unknown>;
+      expect(record.metadata).toEqual({ added: 'elsewhere' });
+      expect((record.localKey as string).startsWith('v2:')).toBe(true);
     });
 
     describe('without Web Crypto', () => {

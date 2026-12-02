@@ -338,6 +338,26 @@ describe('PasswordEncryptionService', () => {
       expect(service.canUpgrade('mailbox.example.com:443')).toBe(false);
     });
 
+    it('should stop keeping the password once it is told to forget it', async () => {
+      const stored = encryptLegacy('myLocalKey', password, salt);
+      await service.unlock({ method: 'password', password, salt, cipher });
+      const upgraded = await service.encrypt('myLocalKey');
+
+      service.forgetLegacyPassword();
+
+      // The derived key still works, and nothing in the old format can be
+      // read or upgraded any more.
+      expect(service.isUnlocked).toBe(true);
+      expect(
+        (service as unknown as { legacyPassword?: string }).legacyPassword
+      ).toBeUndefined();
+      await expect(service.decrypt(upgraded)).resolves.toBe('myLocalKey');
+      expect(service.canUpgrade(stored)).toBe(false);
+      await expect(service.decrypt(stored)).rejects.toThrow(
+        'Password decryption failed'
+      );
+    });
+
     it('should not upgrade or decrypt them after unlocking a current record', async () => {
       const stored = encryptLegacy('myLocalKey', password, salt);
       await service.unlock({ method: 'password', password });
@@ -388,6 +408,18 @@ describe('PasswordEncryptionService', () => {
 
       expect(service.isUnlocked).toBe(true);
       expect(service.canUpgrade(stored)).toBe(false);
+      await expect(service.decrypt(stored)).resolves.toBe('myLocalKey');
+    });
+
+    it('should keep the password when told to forget it, since it is the only key', async () => {
+      const salt = generateSalt();
+      const cipher = createTestCipher(password, salt);
+      const stored = encryptLegacy('myLocalKey', password, salt);
+      await service.unlock({ method: 'password', password, salt, cipher });
+
+      service.forgetLegacyPassword();
+
+      expect(service.isUnlocked).toBe(true);
       await expect(service.decrypt(stored)).resolves.toBe('myLocalKey');
     });
 

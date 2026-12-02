@@ -315,6 +315,18 @@ export class PasswordEncryptionService implements EncryptionService {
     );
   }
 
+  /**
+   * Stop keeping the password once nothing in the record is left in the
+   * `LNC` format. From then on the derived key is all that is needed. Does
+   * nothing without a derived key, where the password is the only way to
+   * read and write the record.
+   */
+  forgetLegacyPassword(): void {
+    if (this.key) {
+      this.legacyPassword = undefined;
+    }
+  }
+
   private setUnlocked(
     salt: string,
     key?: CryptoKey,

@@ -141,6 +141,25 @@ export abstract class BaseCredentialRepository implements CredentialRepository {
   }
 
   /**
+   * Get the keys of all stored credentials
+   */
+  protected keys(): string[] {
+    return Array.from(this.loadedCredentials.keys());
+  }
+
+  /**
+   * Return the record as it is in storage, or undefined when storage no
+   * longer holds what this repository loaded. The record is loaded once and
+   * kept in memory, so another tab can clear or replace it in the meantime.
+   */
+  protected storedSnapshot(): string | undefined {
+    const stored = this.readStored();
+    if (!stored || stored !== this.serialize()) return;
+
+    return stored;
+  }
+
+  /**
    * Set a credential by key
    */
   protected set(key: string, value: string): void {
@@ -196,10 +215,16 @@ export abstract class BaseCredentialRepository implements CredentialRepository {
       return;
     }
 
-    const data = Object.fromEntries(this.credentials.entries());
     const context = key ? ` (${key} updated)` : '';
     log.info(`Saving credentials to localStorage${context}`);
-    globalThis.localStorage.setItem(this.storageKey, JSON.stringify(data));
+    globalThis.localStorage.setItem(this.storageKey, this.serialize());
+  }
+
+  /**
+   * Serialize the credentials the way they are written to storage
+   */
+  private serialize(): string {
+    return JSON.stringify(Object.fromEntries(this.credentials.entries()));
   }
 
   /**
