@@ -90,6 +90,9 @@ describe('SessionManager', () => {
       originKeyData
     );
     vi.spyOn(internals.originKeyManager, 'isExpired').mockReturnValue(false);
+    vi.spyOn(internals.originKeyManager, 'clearOriginKey').mockResolvedValue(
+      undefined
+    );
   });
 
   afterEach(() => {
@@ -367,6 +370,51 @@ describe('SessionManager', () => {
     manager.clearSession();
 
     expect(manager.hasActiveSession).toBe(false);
+  });
+
+  it('removes the origin key when the session is cleared', async () => {
+    await manager.createSession(baseCredentials);
+
+    manager.clearSession();
+
+    expect(internals.originKeyManager.clearOriginKey).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the origin key when there is no session to clear', () => {
+    // Another tab on the same namespace may still depend on the key.
+    manager.clearSession();
+
+    expect(internals.originKeyManager.clearOriginKey).not.toHaveBeenCalled();
+  });
+
+  it('waits for the origin key removal before creating the next session', async () => {
+    let finishRemoval: () => void = () => undefined;
+    vi.mocked(internals.originKeyManager.clearOriginKey).mockReturnValue(
+      new Promise<void>((resolve) => {
+        finishRemoval = resolve;
+      })
+    );
+
+    await manager.createSession(baseCredentials);
+    manager.clearSession();
+    vi.mocked(internals.originKeyManager.getOrCreateOriginKey).mockClear();
+
+    const created = manager.createSession(baseCredentials);
+    await vi.advanceTimersByTimeAsync(0);
+
+    // The removal has not finished, so the new session must not have picked
+    // up the key that is about to be deleted.
+    expect(
+      internals.originKeyManager.getOrCreateOriginKey
+    ).not.toHaveBeenCalled();
+
+    finishRemoval();
+    await created;
+
+    expect(
+      internals.originKeyManager.getOrCreateOriginKey
+    ).toHaveBeenCalledTimes(1);
+    expect(manager.hasActiveSession).toBe(true);
   });
 
   it('checks auto-restore availability', async () => {

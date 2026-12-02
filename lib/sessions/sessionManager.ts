@@ -32,6 +32,7 @@ export default class SessionManager {
   private namespace: string;
   private isRefreshing = false;
   private refreshPromise?: Promise<boolean>;
+  private originKeyRemoval?: Promise<void>;
 
   readonly config: Readonly<Required<SessionConfig>>;
 
@@ -82,10 +83,23 @@ export default class SessionManager {
   }
 
   /**
-   * Clear the current session
+   * Clear the current session and remove its origin key.
+   *
+   * The key is removed so the next session gets a new one. A reused key keeps
+   * its original expiry, which would end that session early. Removal is async
+   * and is not awaited here, so this method can stay synchronous.
+   *
+   * The key is shared by every tab on this namespace, so it is only removed
+   * when this tab has a session to clear. A tab without one must not end a
+   * session that belongs to another tab.
    */
   clearSession(): void {
+    const hadSession = this.storage.hasData();
     this.storage.clear();
+
+    if (hadSession) {
+      this.originKeyRemoval = this.originKeyManager.clearOriginKey();
+    }
   }
 
   /**
@@ -116,6 +130,10 @@ export default class SessionManager {
 
     // Encrypt credentials before touching sessionStorage to avoid cleartext persistence.
     const encrypted = await this.encrypter.encrypt(credentials);
+
+    // A removal started by clearSession() has to finish first. Otherwise it
+    // could delete the key this session is about to be wrapped with.
+    await this.originKeyRemoval;
 
     // Retrieve/create the origin key that will protect the payload's data key.
     // The fingerprint itself is never stored. A different device produces a
