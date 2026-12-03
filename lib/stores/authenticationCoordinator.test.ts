@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, Mock, vi } from 'vitest';
 import { AuthenticationCoordinator } from './authenticationCoordinator';
 import { AuthStrategy } from './authStrategy';
 import { CredentialCache } from './credentialCache';
@@ -49,11 +49,11 @@ const createSessionCoordinator = (overrides?: Partial<SessionCoordinator>) => {
 
   return Object.assign(base, overrides) as unknown as SessionCoordinator &
     Partial<SessionCoordinator> & {
-      createSession: ReturnType<typeof vi.fn>;
-      getTimeRemaining: ReturnType<typeof vi.fn>;
-      clearSession: ReturnType<typeof vi.fn>;
-      tryAutoRestore: ReturnType<typeof vi.fn>;
-      getSessionManager: ReturnType<typeof vi.fn>;
+      createSession: Mock;
+      getTimeRemaining: Mock;
+      clearSession: Mock;
+      tryAutoRestore: Mock;
+      getSessionManager: Mock;
     } & Partial<SessionCoordinator>;
 };
 

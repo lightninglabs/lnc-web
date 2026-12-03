@@ -34,13 +34,17 @@ const mockCrypto = {
 };
 
 // Mock TextEncoder/TextDecoder
-const mockTextEncoder = vi.fn().mockImplementation(() => ({
-  encode: (text: string) => new Uint8Array(text.length)
-}));
+const mockTextEncoder = vi.fn().mockImplementation(function () {
+  return {
+    encode: (text: string) => new Uint8Array(text.length)
+  };
+});
 
-const mockTextDecoder = vi.fn().mockImplementation(() => ({
-  decode: () => 'decoded-text'
-}));
+const mockTextDecoder = vi.fn().mockImplementation(function () {
+  return {
+    decode: () => 'decoded-text'
+  };
+});
 
 // Mock global objects
 Object.defineProperty(globalThis, 'window', {

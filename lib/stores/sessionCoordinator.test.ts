@@ -15,7 +15,7 @@ vi.mock('../util/log', () => ({
 // Mock SessionRefreshManager so that tests don't require a browser environment.
 vi.mock('../sessions/sessionRefreshManager', () => {
   return {
-    default: vi.fn().mockImplementation(() => {
+    default: vi.fn().mockImplementation(function () {
       let active = false;
       return {
         start: vi.fn(() => {

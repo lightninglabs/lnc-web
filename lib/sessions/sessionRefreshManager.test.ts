@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, Mock, vi } from 'vitest';
 import { SessionConfig } from '../types/lightningNodeConnect';
 import SessionRefreshManager from './sessionRefreshManager';
 
@@ -18,7 +18,7 @@ const mockSessionManager: {
   config: Required<SessionConfig>;
   _sessionTimeRemaining: number;
   readonly sessionTimeRemaining: number;
-  refreshSession: ReturnType<typeof vi.fn>;
+  refreshSession: Mock;
 } = {
   config: {
     sessionDurationMs: 24 * 60 * 60 * 1000,

@@ -1,5 +1,5 @@
 import { snakeKeysToCamel } from '@lightninglabs/lnc-core';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, Mock, vi } from 'vitest';
 import { wasmLog } from './util/log';
 import {
   ConnectionCallbacks,
@@ -33,18 +33,18 @@ class FakeGo implements GoInstance {
 }
 
 type WasmNamespace = {
-  wasmClientIsReady: ReturnType<typeof vi.fn>;
-  wasmClientIsConnected: ReturnType<typeof vi.fn>;
-  wasmClientConnectServer: ReturnType<typeof vi.fn>;
-  wasmClientDisconnect: ReturnType<typeof vi.fn>;
-  wasmClientInvokeRPC: ReturnType<typeof vi.fn>;
-  wasmClientStatus: ReturnType<typeof vi.fn>;
-  wasmClientGetExpiry: ReturnType<typeof vi.fn>;
-  wasmClientIsReadOnly: ReturnType<typeof vi.fn>;
-  wasmClientHasPerms: ReturnType<typeof vi.fn>;
-  onLocalPrivCreate?: ReturnType<typeof vi.fn>;
-  onRemoteKeyReceive?: ReturnType<typeof vi.fn>;
-  onAuthData?: ReturnType<typeof vi.fn>;
+  wasmClientIsReady: Mock;
+  wasmClientIsConnected: Mock;
+  wasmClientConnectServer: Mock;
+  wasmClientDisconnect: Mock;
+  wasmClientInvokeRPC: Mock;
+  wasmClientStatus: Mock;
+  wasmClientGetExpiry: Mock;
+  wasmClientIsReadOnly: Mock;
+  wasmClientHasPerms: Mock;
+  onLocalPrivCreate?: Mock;
+  onRemoteKeyReceive?: Mock;
+  onAuthData?: Mock;
 };
 
 const createWasmNamespace = (overrides: Partial<WasmNamespace> = {}) => ({
@@ -89,8 +89,8 @@ const createParams = (
 describe('WasmManager', () => {
   const namespaces: string[] = [];
   let originalWindow: typeof window | undefined;
-  const originalFetch = global.fetch;
-  const originalWebAssembly = global.WebAssembly;
+  const originalFetch = globalThis.fetch;
+  const originalWebAssembly = globalThis.WebAssembly;
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -104,8 +104,8 @@ describe('WasmManager', () => {
     });
     namespaces.length = 0;
     restoreWindow(originalWindow);
-    global.fetch = originalFetch;
-    global.WebAssembly = originalWebAssembly;
+    globalThis.fetch = originalFetch;
+    globalThis.WebAssembly = originalWebAssembly;
     vi.useRealTimers();
     vi.clearAllMocks();
   });
@@ -121,8 +121,8 @@ describe('WasmManager', () => {
       const manager = new WasmManager(namespace, 'code', createCallbacks());
 
       // Mock necessary globals for run() to succeed without doing real WASM work
-      global.fetch = vi.fn().mockResolvedValue({} as Response);
-      global.WebAssembly = {
+      globalThis.fetch = vi.fn().mockResolvedValue({} as Response);
+      globalThis.WebAssembly = {
         instantiateStreaming: vi.fn().mockResolvedValue({
           module: {},
           instance: {}
@@ -168,8 +168,8 @@ describe('WasmManager', () => {
       const instantiateStreaming = vi
         .fn()
         .mockResolvedValue({ module: {}, instance: {} });
-      global.fetch = vi.fn().mockResolvedValue({} as Response);
-      global.WebAssembly = {
+      globalThis.fetch = vi.fn().mockResolvedValue({} as Response);
+      globalThis.WebAssembly = {
         instantiateStreaming
       } as any;
 
@@ -349,8 +349,8 @@ describe('WasmManager', () => {
       const callbacks = createCallbacks();
       const manager = new WasmManager(namespace, 'code', callbacks);
 
-      global.fetch = vi.fn().mockResolvedValue({} as Response);
-      global.WebAssembly = {
+      globalThis.fetch = vi.fn().mockResolvedValue({} as Response);
+      globalThis.WebAssembly = {
         instantiateStreaming: vi.fn().mockResolvedValue({
           module: {},
           instance: {}
@@ -398,8 +398,8 @@ describe('WasmManager', () => {
       const callbacks = createCallbacks();
       const manager = new WasmManager(namespace, 'code', callbacks);
 
-      global.fetch = vi.fn().mockResolvedValue({} as Response);
-      global.WebAssembly = {
+      globalThis.fetch = vi.fn().mockResolvedValue({} as Response);
+      globalThis.WebAssembly = {
         instantiateStreaming: vi.fn().mockResolvedValue({
           module: {},
           instance: {}
@@ -711,8 +711,8 @@ describe('WasmManager', () => {
       const manager = new WasmManager(namespace, 'code', createCallbacks());
 
       // Mock preload to succeed but not set result.
-      global.fetch = vi.fn().mockResolvedValue({} as Response);
-      global.WebAssembly = {
+      globalThis.fetch = vi.fn().mockResolvedValue({} as Response);
+      globalThis.WebAssembly = {
         instantiateStreaming: vi.fn().mockResolvedValue(undefined)
       } as any;
 
