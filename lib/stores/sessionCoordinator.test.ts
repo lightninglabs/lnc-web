@@ -201,6 +201,48 @@ describe('SessionCoordinator', () => {
     expect(coordinator.isAutoRefreshActive).toBe(false);
   });
 
+  it('does nothing when clearing without a session manager', () => {
+    const coordinator = new SessionCoordinator();
+    mockLog.info.mockClear();
+
+    coordinator.clearSession();
+
+    expect(mockLog.info).not.toHaveBeenCalledWith('Session cleared');
+  });
+
+  it('clears session when the refresh manager was never started', () => {
+    const manager = createSessionManager();
+    const coordinator = new SessionCoordinator(manager as never);
+    mockLog.info.mockClear();
+
+    coordinator.clearSession();
+
+    expect(manager.clearSession).toHaveBeenCalled();
+    expect(mockLog.info).not.toHaveBeenCalledWith(
+      'Automatic session refresh stopped'
+    );
+  });
+
+  it('does not restart an already active refresh manager', async () => {
+    const manager = createSessionManager();
+    const coordinator = new SessionCoordinator(manager as never);
+    const credentials = {
+      localKey: 'local',
+      remoteKey: 'remote',
+      pairingPhrase: 'pairing',
+      serverHost: 'server'
+    };
+
+    await coordinator.createSession(credentials);
+    mockLog.info.mockClear();
+    await coordinator.createSession(credentials);
+
+    expect(coordinator.isAutoRefreshActive).toBe(true);
+    expect(mockLog.info).not.toHaveBeenCalledWith(
+      'Automatic session refresh started'
+    );
+  });
+
   it('reports session state', async () => {
     const manager = createSessionManager();
     const coordinator = new SessionCoordinator(manager as never);

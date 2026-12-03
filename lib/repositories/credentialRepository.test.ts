@@ -216,5 +216,17 @@ describe('BaseCredentialRepository', () => {
 
       globalThis.localStorage = originalLocalStorage;
     });
+
+    it('should read no stored record when localStorage is undefined', () => {
+      const originalLocalStorage = globalThis.localStorage;
+      // @ts-expect-error - testing undefined localStorage
+      delete globalThis.localStorage;
+
+      const repo = new TestCredentialRepository('test-namespace');
+
+      expect(repo['readStored']()).toBeUndefined();
+
+      globalThis.localStorage = originalLocalStorage;
+    });
   });
 });

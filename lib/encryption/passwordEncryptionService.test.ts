@@ -240,6 +240,16 @@ describe('PasswordEncryptionService', () => {
       );
     });
 
+    it('should wrap errors from encrypting with the derived key', async () => {
+      vi.spyOn(crypto.subtle, 'encrypt').mockRejectedValue(
+        new Error('encrypt failed')
+      );
+
+      await expect(service.encrypt('Hello, World!')).rejects.toThrow(
+        'Password encryption failed: encrypt failed'
+      );
+    });
+
     it('should throw error when encrypting while locked', async () => {
       service.lock();
       await expect(service.encrypt('test')).rejects.toThrow(
@@ -421,6 +431,14 @@ describe('PasswordEncryptionService', () => {
 
       expect(service.isUnlocked).toBe(true);
       await expect(service.decrypt(stored)).resolves.toBe('myLocalKey');
+    });
+
+    it('should refuse to decrypt a value in the current format', async () => {
+      await service.unlock({ method: 'password', password });
+
+      await expect(service.decrypt('v2:AAAA')).rejects.toThrow(
+        'Password decryption failed: Web Crypto is not available'
+      );
     });
 
     it('should refuse to unlock a record in the current format', async () => {

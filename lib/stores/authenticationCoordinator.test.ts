@@ -1119,6 +1119,28 @@ describe('AuthenticationCoordinator', () => {
     );
   });
 
+  it('skips session creation after connection when sessions are unavailable', async () => {
+    const strategyManager = {
+      getStrategy: vi.fn()
+    } as unknown as StrategyManager;
+    const sessionCoordinator = createSessionCoordinator({
+      isSessionAvailable: false
+    });
+
+    const coordinator = new AuthenticationCoordinator(
+      strategyManager,
+      new CredentialCache(),
+      sessionCoordinator
+    );
+
+    // Pairing marks a new session as needed, so only availability blocks it.
+    coordinator.beginPairing();
+
+    await coordinator.createSessionAfterConnection();
+
+    expect(sessionCoordinator.createSession).not.toHaveBeenCalled();
+  });
+
   it('creates a session after connection with cached values', async () => {
     const strategy = createStrategy('password');
     const strategyManager = {

@@ -393,6 +393,26 @@ describe('WasmManager', () => {
       expect(callbacks.onRemoteKeyReceived).toHaveBeenCalledWith('remote-key');
     });
 
+    it('keeps WASM callbacks that are already set', () => {
+      const namespace = 'callback-already-set';
+      const onLocalPrivCreate = vi.fn();
+      const onRemoteKeyReceive = vi.fn();
+      const onAuthData = vi.fn();
+      const wasm = createWasmNamespace({
+        onLocalPrivCreate,
+        onRemoteKeyReceive,
+        onAuthData
+      });
+      registerNamespace(namespace, wasm);
+
+      const manager = new WasmManager(namespace, 'code', createCallbacks());
+      (manager as any).setupWasmCallbacks();
+
+      expect(wasm.onLocalPrivCreate).toBe(onLocalPrivCreate);
+      expect(wasm.onRemoteKeyReceive).toBe(onRemoteKeyReceive);
+      expect(wasm.onAuthData).toBe(onAuthData);
+    });
+
     it('logs auth data when onAuthData fires', async () => {
       const namespace = 'callback-authdata';
       const callbacks = createCallbacks();
@@ -484,6 +504,19 @@ describe('WasmManager', () => {
         'unload',
         wasm.wasmClientDisconnect
       );
+      expect(wasm.wasmClientDisconnect).toHaveBeenCalled();
+    });
+
+    it('calls wasmClientDisconnect when window is not available', () => {
+      const namespace = 'disconnect-no-window';
+      const wasm = createWasmNamespace();
+      registerNamespace(namespace, wasm);
+
+      delete (globalThis as any).window;
+
+      const manager = new WasmManager(namespace, 'code', createCallbacks());
+      manager.disconnect();
+
       expect(wasm.wasmClientDisconnect).toHaveBeenCalled();
     });
   });
@@ -694,6 +727,24 @@ describe('WasmManager', () => {
           .mockImplementation(
             (_method: string, _req: string, cb: (res: string) => void) => {
               cb(JSON.stringify({ ok: true }));
+            }
+          )
+      });
+      registerNamespace(namespace, wasm);
+
+      const manager = new WasmManager(namespace, 'code', createCallbacks());
+
+      expect(() => manager.subscribe('lnrpc.Subscribe')).not.toThrow();
+    });
+
+    it('does not throw on invalid JSON when onError is omitted', () => {
+      const namespace = 'subscribe-error-no-handler';
+      const wasm = createWasmNamespace({
+        wasmClientInvokeRPC: vi
+          .fn()
+          .mockImplementation(
+            (_method: string, _req: string, cb: (res: string) => void) => {
+              cb('bad json');
             }
           )
       });
