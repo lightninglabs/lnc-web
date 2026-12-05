@@ -8,6 +8,10 @@ const log = createLogger('PasswordCredentialRepository');
 /**
  * Password-based credential repository.
  * Uses localStorage for storage and PasswordEncryptionService for encryption.
+ *
+ * The record shares its localStorage key and field names with the `LNC`
+ * class, so credentials stored by that class can be unlocked here. Their
+ * values are re-encrypted in the current format on the first unlock.
  */
 export class PasswordCredentialRepository extends BaseCredentialRepository {
   constructor(
@@ -41,6 +45,7 @@ export class PasswordCredentialRepository extends BaseCredentialRepository {
     }
 
     // Load salt and cipher from localStorage directly
+    const storedAtStart = this.readStored();
     const salt = this.get('salt');
     const cipher = this.get('cipher');
 
@@ -51,10 +56,22 @@ export class PasswordCredentialRepository extends BaseCredentialRepository {
       cipher
     });
 
-    // If first time (no salt), store salt and test cipher
+    // If first time (no salt), store salt and test cipher. They are written
+    // together because a salt without its test cipher can never be unlocked.
     if (!salt) {
-      this.set('salt', this.encryption.getSalt());
-      this.set('cipher', this.encryption.createTestCipher());
+      const testCipher = await this.encryption.createTestCipher();
+
+      // Deriving the key takes a while, and another tab can store a record of
+      // its own in that time. Writing a salt and test cipher over it would
+      // leave that record's credentials unreadable.
+      if (this.readStored() !== storedAtStart) {
+        this.encryption.lock();
+        throw new Error('Stored credentials changed during unlock');
+      }
+
+      this.setAll({ salt: this.encryption.getSalt(), cipher: testCipher });
+    } else {
+      await this.upgradeStoredValues();
     }
   }
 
@@ -97,5 +114,82 @@ export class PasswordCredentialRepository extends BaseCredentialRepository {
    */
   lock(): void {
     this.encryption.lock();
+  }
+
+  /**
+   * Re-encrypt values stored in the `LNC` format. Does nothing for a record
+   * that is already in the current format.
+   *
+   * This never fails the unlock. A value that could not be re-encrypted stays
+   * as it is and is tried again on the next unlock.
+   */
+  private async upgradeStoredValues(): Promise<void> {
+    try {
+      // Only upgrade the record that is in storage right now. This repository
+      // may have loaded it before another tab cleared or replaced it, and
+      // writing a stale copy back would undo that.
+      const snapshot = this.storedSnapshot();
+      if (!snapshot) return;
+
+      const upgraded = await this.reencryptStoredValues();
+      if (Object.keys(upgraded).length === 0) return;
+
+      // Re-encrypting is async, so check again before the single write.
+      if (this.storedSnapshot() !== snapshot) return;
+
+      this.setAll(upgraded);
+      log.info(`Re-encrypted ${Object.keys(upgraded).length} stored values`);
+
+      // The test cipher is only replaced when no other value is left in the
+      // `LNC` format, so once it has been written the password is not needed.
+      if (upgraded.cipher) {
+        this.encryption.forgetLegacyPassword();
+      }
+    } catch (error) {
+      log.error('Failed to re-encrypt stored credentials:', error);
+    }
+  }
+
+  /**
+   * Build the re-encrypted replacement for every value in the `LNC` format,
+   * without writing anything.
+   */
+  private async reencryptStoredValues(): Promise<Record<string, string>> {
+    const upgraded: Record<string, string> = {};
+    let failed = false;
+
+    for (const key of this.keys()) {
+      const value: unknown = this.get(key);
+      if (
+        key === 'cipher' ||
+        typeof value !== 'string' ||
+        !this.encryption.canUpgrade(value)
+      ) {
+        continue;
+      }
+
+      try {
+        const plaintext = await this.encryption.decrypt(value);
+        upgraded[key] = await this.encryption.encrypt(plaintext);
+      } catch (error) {
+        log.error(`Failed to re-encrypt credential ${key}:`, error);
+        failed = true;
+      }
+    }
+
+    // The test cipher decides which format the next unlock expects, so it is
+    // only replaced once nothing is left in the `LNC` format. A record in the
+    // current format is unlocked without keeping the password, and a value
+    // still in the `LNC` format could never be read again after that.
+    const cipher = this.get('cipher');
+    if (!failed && cipher && this.encryption.canUpgrade(cipher)) {
+      try {
+        upgraded.cipher = await this.encryption.createTestCipher();
+      } catch (error) {
+        log.error('Failed to re-encrypt the test cipher:', error);
+      }
+    }
+
+    return upgraded;
   }
 }

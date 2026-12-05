@@ -267,6 +267,10 @@ Key differences in the hook:
 | Session credentials | Not supported               | `sessionStorage` (auto-expiring)                   |
 | In-memory cache     | Public `credentials` object | Private `CredentialCache` (not exposed)            |
 
+Password-encrypted credentials use the same `localStorage` key in both classes, so users who paired with the legacy `LNC` class can log in with their existing password after you migrate. Pass `serverHost` in the config if you use a custom mailbox server, because the host stored by the legacy class isn't carried over.
+
+On HTTPS and localhost, the first password unlock or login with `LightningNodeConnect` re-encrypts those credentials in its own format. The legacy class can't read them after that, and neither can an older release of this library, so avoid using both classes on the same namespace. On other origins the credentials stay in the legacy format.
+
 ## Full Example
 
 See the [passkeys-demo](demos/passkeys-demo/) app for a complete working example using the modern API with React, including auto-connect via sessions and passkey support.

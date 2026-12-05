@@ -141,11 +141,58 @@ export abstract class BaseCredentialRepository implements CredentialRepository {
   }
 
   /**
+   * Get the keys of all stored credentials
+   */
+  protected keys(): string[] {
+    return Array.from(this.loadedCredentials.keys());
+  }
+
+  /**
+   * Return the record as it is in storage, or undefined when storage no
+   * longer holds what this repository loaded. The record is loaded once and
+   * kept in memory, so another tab can clear or replace it in the meantime.
+   */
+  protected storedSnapshot(): string | undefined {
+    const stored = this.readStored();
+    if (!stored || stored !== this.serialize()) return;
+
+    return stored;
+  }
+
+  /**
    * Set a credential by key
    */
   protected set(key: string, value: string): void {
     this.credentials.set(key, value);
     this.save(key);
+  }
+
+  /**
+   * Read the record exactly as it is in storage right now, bypassing the copy
+   * kept in memory.
+   */
+  protected readStored(): string | undefined {
+    if (typeof globalThis.localStorage === 'undefined') return;
+
+    return globalThis.localStorage.getItem(this.storageKey) ?? undefined;
+  }
+
+  /**
+   * Set several credentials with a single write to storage, so the record
+   * never holds only some of them. If the write fails, nothing changes.
+   */
+  protected setAll(values: Record<string, string>): void {
+    const previous = new Map(this.loadedCredentials);
+    Object.entries(values).forEach(([key, value]) => {
+      this.credentials.set(key, value);
+    });
+
+    try {
+      this.save();
+    } catch (error) {
+      this.credentials = previous;
+      throw error;
+    }
   }
 
   /**
@@ -168,10 +215,16 @@ export abstract class BaseCredentialRepository implements CredentialRepository {
       return;
     }
 
-    const data = Object.fromEntries(this.credentials.entries());
     const context = key ? ` (${key} updated)` : '';
     log.info(`Saving credentials to localStorage${context}`);
-    globalThis.localStorage.setItem(this.storageKey, JSON.stringify(data));
+    globalThis.localStorage.setItem(this.storageKey, this.serialize());
+  }
+
+  /**
+   * Serialize the credentials the way they are written to storage
+   */
+  private serialize(): string {
+    return JSON.stringify(Object.fromEntries(this.credentials.entries()));
   }
 
   /**
