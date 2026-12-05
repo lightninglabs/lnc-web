@@ -28,7 +28,8 @@ const mockRepository = {
   _hasAnyCredentials: false,
   hasStoredAuthData: false,
   storedCredentialId: undefined as string | undefined,
-  clear: vi.fn()
+  clear: vi.fn(),
+  lock: vi.fn()
 };
 
 // Mock the constructor to return our mock
@@ -321,6 +322,21 @@ describe('PasskeyStrategy', () => {
       strategy.clear();
 
       expect(mockRepository.clear).toHaveBeenCalled();
+    });
+
+    it('should lock the repository so its key is dropped as well', () => {
+      strategy.clear();
+
+      expect(mockRepository.lock).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('lock()', () => {
+    it('should lock the repository without clearing stored credentials', () => {
+      strategy.lock();
+
+      expect(mockRepository.lock).toHaveBeenCalledTimes(1);
+      expect(mockRepository.clear).not.toHaveBeenCalled();
     });
   });
 

@@ -1,85 +1,67 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { KeyWrapper, WrappedKeys } from './KeyWrapper';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { WrappedKey } from '../types';
+import { KeyWrapper, SessionBinding } from './KeyWrapper';
 
 describe('KeyWrapper', () => {
-  const originalSubtle = globalThis.crypto.subtle;
   const mockCryptoService = {
-    wrapWithDeviceKey: vi.fn(),
     wrapWithOriginKey: vi.fn(),
-    unwrapWithDeviceKey: vi.fn(),
     unwrapWithOriginKey: vi.fn()
   };
 
   let keyWrapper: KeyWrapper;
   let credentialsKey: CryptoKey;
-  let deviceKey: CryptoKey;
   let originKey: CryptoKey;
 
-  const wrappedKeys: WrappedKeys = {
-    deviceWrap: { keyB64: 'device-key', ivB64: 'device-iv' },
-    originWrap: { keyB64: 'origin-key', ivB64: 'origin-iv' }
+  const wrappedKey: WrappedKey = {
+    keyB64: 'origin-key',
+    ivB64: 'origin-iv'
   };
+
+  const binding: SessionBinding = {
+    deviceFingerprint: 'device-fingerprint',
+    sessionId: 'session-id',
+    namespace: 'test-namespace',
+    createdAt: 1000,
+    expiresAt: 2000,
+    refreshCount: 3
+  };
+
+  const encodedBinding = new TextEncoder().encode(
+    JSON.stringify([
+      'device-fingerprint',
+      'session-id',
+      'test-namespace',
+      1000,
+      2000,
+      3
+    ])
+  );
 
   beforeEach(() => {
     vi.clearAllMocks();
 
     credentialsKey = {} as CryptoKey;
-    deviceKey = {} as CryptoKey;
     originKey = {} as CryptoKey;
 
-    mockCryptoService.wrapWithDeviceKey.mockResolvedValue(
-      wrappedKeys.deviceWrap
-    );
-    mockCryptoService.wrapWithOriginKey.mockResolvedValue(
-      wrappedKeys.originWrap
-    );
-    mockCryptoService.unwrapWithDeviceKey.mockResolvedValue(credentialsKey);
+    mockCryptoService.wrapWithOriginKey.mockResolvedValue(wrappedKey);
     mockCryptoService.unwrapWithOriginKey.mockResolvedValue(credentialsKey);
-
-    Object.defineProperty(globalThis.crypto, 'subtle', {
-      value: {
-        encrypt: vi.fn().mockResolvedValue(new Uint8Array([1, 2, 3]).buffer)
-      },
-      configurable: true
-    });
 
     keyWrapper = new KeyWrapper(mockCryptoService as any);
   });
 
-  afterEach(() => {
-    Object.defineProperty(globalThis.crypto, 'subtle', {
-      value: originalSubtle,
-      configurable: true
-    });
-    vi.restoreAllMocks();
-  });
-
-  it('wraps the credentials key with both device and origin keys', async () => {
+  it('wraps the credentials key with the origin key and the binding', async () => {
     const result = await keyWrapper.wrapCredentialsKey(
       credentialsKey,
-      deviceKey,
-      originKey
+      originKey,
+      binding
     );
 
-    expect(result).toEqual(wrappedKeys);
-    expect(mockCryptoService.wrapWithDeviceKey).toHaveBeenCalledWith(
-      credentialsKey,
-      deviceKey
-    );
+    expect(result).toEqual(wrappedKey);
     expect(mockCryptoService.wrapWithOriginKey).toHaveBeenCalledWith(
       credentialsKey,
-      originKey
+      originKey,
+      encodedBinding
     );
-  });
-
-  it('propagates wrapWithDeviceKey failures', async () => {
-    mockCryptoService.wrapWithDeviceKey.mockRejectedValueOnce(
-      new Error('device wrap failed')
-    );
-
-    await expect(
-      keyWrapper.wrapCredentialsKey(credentialsKey, deviceKey, originKey)
-    ).rejects.toThrow('device wrap failed');
   });
 
   it('propagates wrapWithOriginKey failures', async () => {
@@ -88,67 +70,57 @@ describe('KeyWrapper', () => {
     );
 
     await expect(
-      keyWrapper.wrapCredentialsKey(credentialsKey, deviceKey, originKey)
+      keyWrapper.wrapCredentialsKey(credentialsKey, originKey, binding)
     ).rejects.toThrow('origin wrap failed');
   });
 
-  it('unwraps and verifies matching keys', async () => {
+  it('unwraps the credentials key with the origin key and the binding', async () => {
     const unwrapped = await keyWrapper.unwrapCredentialsKey(
-      wrappedKeys,
-      deviceKey,
-      originKey
+      wrappedKey,
+      originKey,
+      binding
     );
 
     expect(unwrapped).toBe(credentialsKey);
-    expect(mockCryptoService.unwrapWithDeviceKey).toHaveBeenCalledWith(
-      deviceKey,
-      'device-key',
-      'device-iv'
-    );
     expect(mockCryptoService.unwrapWithOriginKey).toHaveBeenCalledWith(
       originKey,
       'origin-key',
-      'origin-iv'
+      'origin-iv',
+      encodedBinding
     );
-  });
-
-  it('throws when unwrapped keys do not match', async () => {
-    vi.mocked(globalThis.crypto.subtle.encrypt)
-      .mockResolvedValueOnce(new Uint8Array([1, 2, 3]).buffer)
-      .mockResolvedValueOnce(new Uint8Array([4, 5, 6]).buffer);
-
-    await expect(
-      keyWrapper.unwrapCredentialsKey(wrappedKeys, deviceKey, originKey)
-    ).rejects.toThrow('Key unwrapping mismatch');
-  });
-
-  it('throws when key comparison encryption fails', async () => {
-    vi.mocked(globalThis.crypto.subtle.encrypt).mockRejectedValueOnce(
-      new Error('encrypt failed')
-    );
-
-    await expect(
-      keyWrapper.unwrapCredentialsKey(wrappedKeys, deviceKey, originKey)
-    ).rejects.toThrow('Key unwrapping mismatch');
   });
 
   it('propagates unwrap failures', async () => {
-    mockCryptoService.unwrapWithDeviceKey.mockRejectedValueOnce(
-      new Error('device unwrap failed')
+    mockCryptoService.unwrapWithOriginKey.mockRejectedValueOnce(
+      new Error('origin unwrap failed')
     );
 
     await expect(
-      keyWrapper.unwrapCredentialsKey(wrappedKeys, deviceKey, originKey)
-    ).rejects.toThrow('device unwrap failed');
+      keyWrapper.unwrapCredentialsKey(wrappedKey, originKey, binding)
+    ).rejects.toThrow('origin unwrap failed');
   });
 
-  it('detects key mismatch when ciphertext lengths differ', async () => {
-    vi.mocked(globalThis.crypto.subtle.encrypt)
-      .mockResolvedValueOnce(new Uint8Array([1, 2, 3]).buffer)
-      .mockResolvedValueOnce(new Uint8Array([1, 2, 3, 4]).buffer);
+  it('encodes each part of the binding separately', async () => {
+    const encodings = [
+      binding,
+      { ...binding, deviceFingerprint: 'other-device' },
+      { ...binding, sessionId: 'other-session' },
+      { ...binding, namespace: 'other-namespace' },
+      { ...binding, createdAt: 1001 },
+      { ...binding, expiresAt: 2001 },
+      { ...binding, refreshCount: 4 },
+      // Moving a separator between fields must not produce the same bytes.
+      { ...binding, sessionId: 'session', namespace: '-id","test-namespace' }
+    ];
 
-    await expect(
-      keyWrapper.unwrapCredentialsKey(wrappedKeys, deviceKey, originKey)
-    ).rejects.toThrow('Key unwrapping mismatch');
+    for (const each of encodings) {
+      await keyWrapper.wrapCredentialsKey(credentialsKey, originKey, each);
+    }
+
+    const encoded = mockCryptoService.wrapWithOriginKey.mock.calls.map((call) =>
+      new TextDecoder().decode(call[2])
+    );
+
+    expect(new Set(encoded).size).toBe(encodings.length);
   });
 });

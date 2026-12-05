@@ -20,7 +20,8 @@ const mockRepository = {
   setCredential: vi.fn(),
   isUnlocked: false,
   hasAnyCredentials: false,
-  clear: vi.fn()
+  clear: vi.fn(),
+  lock: vi.fn()
 };
 
 // Mock the constructor to return our mock
@@ -247,6 +248,21 @@ describe('PasswordStrategy', () => {
       strategy.clear();
 
       expect(mockRepository.clear).toHaveBeenCalled();
+    });
+
+    it('should lock the repository so its key is dropped as well', () => {
+      strategy.clear();
+
+      expect(mockRepository.lock).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('lock()', () => {
+    it('should lock the repository without clearing stored credentials', () => {
+      strategy.lock();
+
+      expect(mockRepository.lock).toHaveBeenCalledTimes(1);
+      expect(mockRepository.clear).not.toHaveBeenCalled();
     });
   });
 

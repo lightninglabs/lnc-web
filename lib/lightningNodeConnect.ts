@@ -268,6 +268,7 @@ export default class LightningNodeConnect {
     // credentials with stale session data.
     await this._authCoordinator.waitForSessionRestoration();
 
+    this._authCoordinator.beginPairing();
     this._credentialCache.set('pairingPhrase', pairingPhrase);
 
     // Ensure serverHost is set from config defaults if not already populated.
@@ -275,8 +276,13 @@ export default class LightningNodeConnect {
       this._credentialCache.set('serverHost', this._config.serverHost);
     }
 
-    await this.run();
-    await this.connect();
+    try {
+      await this.run();
+      await this.connect();
+    } catch (error) {
+      this._authCoordinator.cancelPairing();
+      throw error;
+    }
 
     if (persist) {
       if (persist.method === 'password') {

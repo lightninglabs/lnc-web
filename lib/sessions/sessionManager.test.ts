@@ -45,7 +45,6 @@ describe('SessionManager', () => {
   let manager: SessionManager;
   let internals: SessionManagerInternals;
   let credentialsKey: CryptoKey;
-  let deviceKey: CryptoKey;
   let originKeyData: OriginKeyData;
   let encryptedCredentials: EncryptedCredentials;
 
@@ -59,7 +58,6 @@ describe('SessionManager', () => {
     vi.clearAllMocks();
 
     credentialsKey = {} as CryptoKey;
-    deviceKey = {} as CryptoKey;
     originKeyData = {
       originKey: {} as CryptoKey,
       expiresAt: Date.now() + 24 * 60 * 60 * 1000
@@ -77,18 +75,9 @@ describe('SessionManager', () => {
     vi.spyOn(internals.deviceBinder, 'generateFingerprint').mockResolvedValue(
       deviceFingerprint
     );
-    vi.spyOn(internals.deviceBinder, 'deriveSessionKey').mockResolvedValue(
-      deviceKey
-    );
     vi.spyOn(internals.keyWrapper, 'wrapCredentialsKey').mockResolvedValue({
-      deviceWrap: {
-        keyB64: 'wrapped-device-key',
-        ivB64: 'wrapped-device-iv'
-      },
-      originWrap: {
-        keyB64: 'wrapped-origin-key',
-        ivB64: 'wrapped-origin-iv'
-      }
+      keyB64: 'wrapped-origin-key',
+      ivB64: 'wrapped-origin-iv'
     });
     vi.spyOn(internals.keyWrapper, 'unwrapCredentialsKey').mockResolvedValue(
       credentialsKey
@@ -101,6 +90,9 @@ describe('SessionManager', () => {
       originKeyData
     );
     vi.spyOn(internals.originKeyManager, 'isExpired').mockReturnValue(false);
+    vi.spyOn(internals.originKeyManager, 'clearOriginKey').mockResolvedValue(
+      undefined
+    );
   });
 
   afterEach(() => {
@@ -117,26 +109,29 @@ describe('SessionManager', () => {
     const restored = await manager.restoreSession();
 
     expect(restored).toEqual(baseCredentials);
+    const { sessionId, createdAt, expiresAt } = JSON.parse(stored!);
+    const binding = {
+      deviceFingerprint,
+      namespace,
+      sessionId,
+      createdAt,
+      expiresAt,
+      refreshCount: 0
+    };
+
     expect(internals.deviceBinder.generateFingerprint).toHaveBeenCalledTimes(2);
-    expect(internals.deviceBinder.deriveSessionKey).toHaveBeenCalledTimes(2);
     expect(internals.keyWrapper.wrapCredentialsKey).toHaveBeenCalledWith(
       credentialsKey,
-      deviceKey,
-      originKeyData.originKey
+      originKeyData.originKey,
+      binding
     );
     expect(internals.keyWrapper.unwrapCredentialsKey).toHaveBeenCalledWith(
       {
-        deviceWrap: {
-          keyB64: 'wrapped-device-key',
-          ivB64: 'wrapped-device-iv'
-        },
-        originWrap: {
-          keyB64: 'wrapped-origin-key',
-          ivB64: 'wrapped-origin-iv'
-        }
+        keyB64: 'wrapped-origin-key',
+        ivB64: 'wrapped-origin-iv'
       },
-      deviceKey,
-      originKeyData.originKey
+      originKeyData.originKey,
+      binding
     );
     expect(internals.encrypter.decrypt).toHaveBeenCalledWith({
       credentialsKey,
@@ -188,13 +183,13 @@ describe('SessionManager', () => {
   it('returns undefined when the device fingerprint does not match', async () => {
     await manager.createSession(baseCredentials);
 
-    // A different fingerprint produces a different device key, which causes
+    // A different fingerprint produces a different binding, which causes
     // the AES-GCM unwrap to fail -- no explicit comparison needed.
     vi.mocked(internals.deviceBinder.generateFingerprint).mockResolvedValue(
       'other-device'
     );
     vi.mocked(internals.keyWrapper.unwrapCredentialsKey).mockRejectedValue(
-      new Error('Device key unwrapping failed')
+      new Error('Origin key unwrapping failed')
     );
 
     const restored = await manager.restoreSession();
@@ -235,6 +230,30 @@ describe('SessionManager', () => {
     expect(remaining).toBeGreaterThan(0);
     expect(internals.encrypter.encrypt).toHaveBeenCalledTimes(2);
     expect(internals.keyWrapper.wrapCredentialsKey).toHaveBeenCalledTimes(2);
+  });
+
+  it('binds the refreshed expiry and refresh count to the wrapped key', async () => {
+    await manager.createSession(baseCredentials);
+    vi.advanceTimersByTime(1000);
+
+    await manager.refreshSession();
+
+    const refreshed = JSON.parse(
+      sessionStorage.getItem(`lnc-session:${namespace}`)!
+    );
+    expect(refreshed.refreshCount).toBe(1);
+    expect(internals.keyWrapper.wrapCredentialsKey).toHaveBeenLastCalledWith(
+      credentialsKey,
+      originKeyData.originKey,
+      {
+        deviceFingerprint,
+        namespace,
+        sessionId: refreshed.sessionId,
+        createdAt: refreshed.createdAt,
+        expiresAt: refreshed.expiresAt,
+        refreshCount: 1
+      }
+    );
   });
 
   it('preserves original createdAt and sessionId after refresh', async () => {
@@ -351,6 +370,51 @@ describe('SessionManager', () => {
     manager.clearSession();
 
     expect(manager.hasActiveSession).toBe(false);
+  });
+
+  it('removes the origin key when the session is cleared', async () => {
+    await manager.createSession(baseCredentials);
+
+    manager.clearSession();
+
+    expect(internals.originKeyManager.clearOriginKey).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the origin key when there is no session to clear', () => {
+    // Another tab on the same namespace may still depend on the key.
+    manager.clearSession();
+
+    expect(internals.originKeyManager.clearOriginKey).not.toHaveBeenCalled();
+  });
+
+  it('waits for the origin key removal before creating the next session', async () => {
+    let finishRemoval: () => void = () => undefined;
+    vi.mocked(internals.originKeyManager.clearOriginKey).mockReturnValue(
+      new Promise<void>((resolve) => {
+        finishRemoval = resolve;
+      })
+    );
+
+    await manager.createSession(baseCredentials);
+    manager.clearSession();
+    vi.mocked(internals.originKeyManager.getOrCreateOriginKey).mockClear();
+
+    const created = manager.createSession(baseCredentials);
+    await vi.advanceTimersByTimeAsync(0);
+
+    // The removal has not finished, so the new session must not have picked
+    // up the key that is about to be deleted.
+    expect(
+      internals.originKeyManager.getOrCreateOriginKey
+    ).not.toHaveBeenCalled();
+
+    finishRemoval();
+    await created;
+
+    expect(
+      internals.originKeyManager.getOrCreateOriginKey
+    ).toHaveBeenCalledTimes(1);
+    expect(manager.hasActiveSession).toBe(true);
   });
 
   it('checks auto-restore availability', async () => {
@@ -479,10 +543,10 @@ describe('SessionManager', () => {
     expect(mockLog.error).toHaveBeenCalled();
   });
 
-  it('returns undefined when session key derivation fails during restore', async () => {
+  it('returns undefined when fingerprint generation fails during restore', async () => {
     await manager.createSession(baseCredentials);
-    vi.mocked(internals.deviceBinder.deriveSessionKey).mockRejectedValue(
-      new Error('derive failed')
+    vi.mocked(internals.deviceBinder.generateFingerprint).mockRejectedValue(
+      new Error('fingerprint failed')
     );
 
     const restored = await manager.restoreSession();
@@ -586,6 +650,105 @@ describe('SessionManager', () => {
   });
 
   describe('refreshSession limits', () => {
+    const MINUTE = 60 * 1000;
+
+    /**
+     * Replace the manager with one using the given config, with the same
+     * stubbed crypto as the default manager.
+     */
+    const useManagerWithConfig = (config: {
+      sessionDurationMs: number;
+      maxSessionAgeMs: number;
+    }) => {
+      manager = new SessionManager(namespace, config);
+      internals = manager as unknown as SessionManagerInternals;
+
+      vi.spyOn(internals.encrypter, 'encrypt').mockResolvedValue(
+        encryptedCredentials
+      );
+      vi.spyOn(internals.encrypter, 'decrypt').mockResolvedValue(
+        baseCredentials
+      );
+      vi.spyOn(internals.deviceBinder, 'generateFingerprint').mockResolvedValue(
+        deviceFingerprint
+      );
+      vi.spyOn(internals.keyWrapper, 'wrapCredentialsKey').mockResolvedValue({
+        keyB64: 'wrapped-origin-key',
+        ivB64: 'wrapped-origin-iv'
+      });
+      vi.spyOn(internals.keyWrapper, 'unwrapCredentialsKey').mockResolvedValue(
+        credentialsKey
+      );
+      vi.spyOn(
+        internals.originKeyManager,
+        'getOrCreateOriginKey'
+      ).mockResolvedValue(originKeyData);
+      vi.spyOn(internals.originKeyManager, 'loadOriginKey').mockResolvedValue(
+        originKeyData
+      );
+      vi.spyOn(internals.originKeyManager, 'isExpired').mockReturnValue(false);
+    };
+
+    const readStoredSession = (): SessionData =>
+      JSON.parse(sessionStorage.getItem(`lnc-session:${namespace}`) as string);
+
+    it('caps a refreshed session at the maximum session age', async () => {
+      useManagerWithConfig({
+        sessionDurationMs: 60 * MINUTE,
+        maxSessionAgeMs: 90 * MINUTE
+      });
+      const createdAt = Date.now();
+      await manager.createSession(baseCredentials);
+
+      // A full extension from here would end at 110 minutes, past the limit.
+      vi.setSystemTime(createdAt + 50 * MINUTE);
+      await expect(manager.refreshSession()).resolves.toBe(true);
+
+      expect(readStoredSession().expiresAt).toBe(createdAt + 90 * MINUTE);
+
+      // The session stops restoring once it reaches the maximum age.
+      vi.setSystemTime(createdAt + 91 * MINUTE);
+      await expect(manager.restoreSession()).resolves.toBeUndefined();
+    });
+
+    it('extends by the full duration when the maximum age is further away', async () => {
+      useManagerWithConfig({
+        sessionDurationMs: 60 * MINUTE,
+        maxSessionAgeMs: 300 * MINUTE
+      });
+      const createdAt = Date.now();
+      await manager.createSession(baseCredentials);
+
+      vi.setSystemTime(createdAt + 50 * MINUTE);
+      await expect(manager.refreshSession()).resolves.toBe(true);
+
+      expect(readStoredSession().expiresAt).toBe(createdAt + 110 * MINUTE);
+    });
+
+    it('returns false when the session already lasts until its maximum age', async () => {
+      useManagerWithConfig({
+        sessionDurationMs: 60 * MINUTE,
+        maxSessionAgeMs: 90 * MINUTE
+      });
+      const createdAt = Date.now();
+      await manager.createSession(baseCredentials);
+
+      vi.setSystemTime(createdAt + 50 * MINUTE);
+      await expect(manager.refreshSession()).resolves.toBe(true);
+
+      // There is nothing left to extend, so a second refresh must not spend
+      // another refresh or rewrite the session.
+      vi.setSystemTime(createdAt + 80 * MINUTE);
+      await expect(manager.refreshSession()).resolves.toBe(false);
+
+      const stored = readStoredSession();
+      expect(stored.refreshCount).toBe(1);
+      expect(stored.expiresAt).toBe(createdAt + 90 * MINUTE);
+      expect(mockLog.warn).toHaveBeenCalledWith(
+        'Session already lasts until its maximum age'
+      );
+    });
+
     it('returns false when max refresh count is reached', async () => {
       manager = new SessionManager(namespace, { maxRefreshes: 1 });
       internals = manager as unknown as SessionManagerInternals;
@@ -599,18 +762,9 @@ describe('SessionManager', () => {
       vi.spyOn(internals.deviceBinder, 'generateFingerprint').mockResolvedValue(
         deviceFingerprint
       );
-      vi.spyOn(internals.deviceBinder, 'deriveSessionKey').mockResolvedValue(
-        deviceKey
-      );
       vi.spyOn(internals.keyWrapper, 'wrapCredentialsKey').mockResolvedValue({
-        deviceWrap: {
-          keyB64: 'wrapped-device-key',
-          ivB64: 'wrapped-device-iv'
-        },
-        originWrap: {
-          keyB64: 'wrapped-origin-key',
-          ivB64: 'wrapped-origin-iv'
-        }
+        keyB64: 'wrapped-origin-key',
+        ivB64: 'wrapped-origin-iv'
       });
       vi.spyOn(internals.keyWrapper, 'unwrapCredentialsKey').mockResolvedValue(
         credentialsKey
@@ -655,18 +809,9 @@ describe('SessionManager', () => {
       vi.spyOn(internals.deviceBinder, 'generateFingerprint').mockResolvedValue(
         deviceFingerprint
       );
-      vi.spyOn(internals.deviceBinder, 'deriveSessionKey').mockResolvedValue(
-        deviceKey
-      );
       vi.spyOn(internals.keyWrapper, 'wrapCredentialsKey').mockResolvedValue({
-        deviceWrap: {
-          keyB64: 'wrapped-device-key',
-          ivB64: 'wrapped-device-iv'
-        },
-        originWrap: {
-          keyB64: 'wrapped-origin-key',
-          ivB64: 'wrapped-origin-iv'
-        }
+        keyB64: 'wrapped-origin-key',
+        ivB64: 'wrapped-origin-iv'
       });
       vi.spyOn(internals.keyWrapper, 'unwrapCredentialsKey').mockResolvedValue(
         credentialsKey
@@ -707,18 +852,9 @@ describe('SessionManager', () => {
       vi.spyOn(internals.deviceBinder, 'generateFingerprint').mockResolvedValue(
         deviceFingerprint
       );
-      vi.spyOn(internals.deviceBinder, 'deriveSessionKey').mockResolvedValue(
-        deviceKey
-      );
       vi.spyOn(internals.keyWrapper, 'wrapCredentialsKey').mockResolvedValue({
-        deviceWrap: {
-          keyB64: 'wrapped-device-key',
-          ivB64: 'wrapped-device-iv'
-        },
-        originWrap: {
-          keyB64: 'wrapped-origin-key',
-          ivB64: 'wrapped-origin-iv'
-        }
+        keyB64: 'wrapped-origin-key',
+        ivB64: 'wrapped-origin-iv'
       });
       vi.spyOn(internals.keyWrapper, 'unwrapCredentialsKey').mockResolvedValue(
         credentialsKey
@@ -755,18 +891,9 @@ describe('SessionManager', () => {
       vi.spyOn(internals.deviceBinder, 'generateFingerprint').mockResolvedValue(
         deviceFingerprint
       );
-      vi.spyOn(internals.deviceBinder, 'deriveSessionKey').mockResolvedValue(
-        deviceKey
-      );
       vi.spyOn(internals.keyWrapper, 'wrapCredentialsKey').mockResolvedValue({
-        deviceWrap: {
-          keyB64: 'wrapped-device-key',
-          ivB64: 'wrapped-device-iv'
-        },
-        originWrap: {
-          keyB64: 'wrapped-origin-key',
-          ivB64: 'wrapped-origin-iv'
-        }
+        keyB64: 'wrapped-origin-key',
+        ivB64: 'wrapped-origin-iv'
       });
       vi.spyOn(internals.keyWrapper, 'unwrapCredentialsKey').mockResolvedValue(
         credentialsKey

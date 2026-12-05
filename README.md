@@ -233,15 +233,15 @@ lnc.lnd.lightning.subscribeChannelEvents(
 
 ## Sessions
 
-When `enableSessions` is `true` (the default), a session is automatically created after each successful connection. Sessions allow returning users to reconnect without re-entering their password or triggering a passkey prompt, as long as the browser tab/window remains open.
+When `enableSessions` is `true` (the default), a session is automatically created after each successful pairing and after each login with a password or passkey. Sessions allow returning users to reconnect without re-entering their password or triggering a passkey prompt, as long as the browser tab/window remains open.
 
 Sessions are stored in `sessionStorage` and are scoped to the browser tab. They expire based on the `session` config.
 
 ### How sessions work
 
-1. After a successful `pair()` or `login()`, the library encrypts the connection keys and stores them in `sessionStorage`.
+1. After a successful `pair()`, or a `login()` with a password or passkey, the library encrypts the connection keys and stores them in `sessionStorage`.
 2. On the next page load (within the same tab), `getAuthenticationInfo()` will report `hasActiveSession: true`.
-3. Calling `login({ method: 'session' })` restores the keys without any user interaction.
+3. Calling `login({ method: 'session' })` restores the keys without any user interaction. It reuses the existing session, so reloading the page does not extend the session's lifetime.
 4. If `enableActivityRefresh` is `true`, the session is automatically extended on activity, up to `maxRefreshes` times.
 5. Once `maxSessionAgeMs` is reached or the tab is closed, the session expires.
 
@@ -335,6 +335,8 @@ lnc.clear({ persisted: true });
 | ----------- | ------- | -------------------------------------------------------- |
 | `session`   | `true`  | Clear the short-term session from `sessionStorage`       |
 | `persisted` | `false` | Clear long-term credentials from `localStorage` / IndexedDB |
+
+Clearing the session applies to every tab that has a session for the same `namespace`, not just the current one. Those tabs keep their current connection, but they can't restore it after a reload and will ask for the password or passkey again.
 
 > **Note:** `clear()` only removes stored credentials — it does not tear down the active WASM connection. To fully disconnect, perform a page reload after clearing (e.g. `window.location.reload()`).
 

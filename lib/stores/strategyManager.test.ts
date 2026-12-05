@@ -22,7 +22,8 @@ const mockPasswordStrategy = {
   isUnlocked: false,
   hasAnyCredentials: false,
   hasStoredAuthData: vi.fn(),
-  clear: vi.fn()
+  clear: vi.fn(),
+  lock: vi.fn()
 };
 
 // Mock passkey strategy
@@ -32,7 +33,8 @@ const mockPasskeyStrategy = {
   isUnlocked: false,
   hasAnyCredentials: false,
   hasStoredAuthData: vi.fn(),
-  clear: vi.fn()
+  clear: vi.fn(),
+  lock: vi.fn()
 };
 
 // Mock session strategy
@@ -350,6 +352,23 @@ describe('StrategyManager', () => {
       mockSessionStrategy.hasAnyCredentials = true;
 
       expect(strategyManager.hasAnyCredentials).toBe(false);
+    });
+  });
+
+  describe('lockAll()', () => {
+    it('should lock every strategy that holds a key', () => {
+      // The session strategy mock has no lock(), like the real one.
+      strategyManager = new StrategyManager(
+        { ...baseConfig, allowPasskeys: true },
+        {} as never
+      );
+
+      expect(() => strategyManager.lockAll()).not.toThrow();
+
+      expect(mockPasswordStrategy.lock).toHaveBeenCalledTimes(1);
+      expect(mockPasskeyStrategy.lock).toHaveBeenCalledTimes(1);
+      expect(mockPasswordStrategy.clear).not.toHaveBeenCalled();
+      expect(mockPasskeyStrategy.clear).not.toHaveBeenCalled();
     });
   });
 

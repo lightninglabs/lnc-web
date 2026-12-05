@@ -10,6 +10,15 @@ export interface WrappedKey {
   ivB64: string;
 }
 
+/**
+ * The fields of a stored session that decide whether it can still be
+ * restored or refreshed.
+ */
+export type SessionMetadata = Pick<
+  SessionData,
+  'sessionId' | 'createdAt' | 'expiresAt' | 'refreshCount'
+>;
+
 export interface SessionData {
   sessionId: string;
   createdAt: number;
@@ -17,6 +26,5 @@ export interface SessionData {
   refreshCount: number;
   encryptedCredentials: string;
   credentialsIV: string;
-  device: WrappedKey;
   origin: WrappedKey;
 }
