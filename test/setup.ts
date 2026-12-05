@@ -54,11 +54,13 @@ Object.defineProperty(globalThis, 'WebAssembly', {
 });
 
 // Mock Go constructor (used by WebAssembly)
-const GoMock = vi.fn().mockImplementation(() => ({
-  run: vi.fn().mockResolvedValue(undefined),
-  importObject: {},
-  exited: false
-}));
+const GoMock = vi.fn().mockImplementation(function () {
+  return {
+    run: vi.fn().mockResolvedValue(undefined),
+    importObject: {},
+    exited: false
+  };
+});
 
 Object.defineProperty(globalThis, 'Go', {
   value: GoMock,

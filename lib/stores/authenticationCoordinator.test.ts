@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, Mock, vi } from 'vitest';
 import { AuthenticationCoordinator } from './authenticationCoordinator';
 import { AuthStrategy } from './authStrategy';
 import { CredentialCache } from './credentialCache';
@@ -49,11 +49,11 @@ const createSessionCoordinator = (overrides?: Partial<SessionCoordinator>) => {
 
   return Object.assign(base, overrides) as unknown as SessionCoordinator &
     Partial<SessionCoordinator> & {
-      createSession: ReturnType<typeof vi.fn>;
-      getTimeRemaining: ReturnType<typeof vi.fn>;
-      clearSession: ReturnType<typeof vi.fn>;
-      tryAutoRestore: ReturnType<typeof vi.fn>;
-      getSessionManager: ReturnType<typeof vi.fn>;
+      createSession: Mock;
+      getTimeRemaining: Mock;
+      clearSession: Mock;
+      tryAutoRestore: Mock;
+      getSessionManager: Mock;
     } & Partial<SessionCoordinator>;
 };
 
@@ -1117,6 +1117,28 @@ describe('AuthenticationCoordinator', () => {
         serverHost: ''
       })
     );
+  });
+
+  it('skips session creation after connection when sessions are unavailable', async () => {
+    const strategyManager = {
+      getStrategy: vi.fn()
+    } as unknown as StrategyManager;
+    const sessionCoordinator = createSessionCoordinator({
+      isSessionAvailable: false
+    });
+
+    const coordinator = new AuthenticationCoordinator(
+      strategyManager,
+      new CredentialCache(),
+      sessionCoordinator
+    );
+
+    // Pairing marks a new session as needed, so only availability blocks it.
+    coordinator.beginPairing();
+
+    await coordinator.createSessionAfterConnection();
+
+    expect(sessionCoordinator.createSession).not.toHaveBeenCalled();
   });
 
   it('creates a session after connection with cached values', async () => {

@@ -356,7 +356,10 @@ describe('SessionStorage', () => {
       // Warm the cache.
       storage.load();
 
+      // The storage mock's getItem is already a spy, so spyOn returns it with
+      // the warm-up read still recorded.
       const getItemSpy = vi.spyOn(globalThis.sessionStorage, 'getItem');
+      getItemSpy.mockClear();
       expect(storage.hasData()).toBe(true);
       expect(getItemSpy).not.toHaveBeenCalled();
     });

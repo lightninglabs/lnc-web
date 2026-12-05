@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, Mock, vi } from 'vitest';
 import { SessionConfig } from '../types/lightningNodeConnect';
 import SessionRefreshManager from './sessionRefreshManager';
 
@@ -18,7 +18,7 @@ const mockSessionManager: {
   config: Required<SessionConfig>;
   _sessionTimeRemaining: number;
   readonly sessionTimeRemaining: number;
-  refreshSession: ReturnType<typeof vi.fn>;
+  refreshSession: Mock;
 } = {
   config: {
     sessionDurationMs: 24 * 60 * 60 * 1000,
@@ -97,6 +97,18 @@ describe('SessionRefreshManager', () => {
       expect(mockDocument.addEventListener).toHaveBeenCalledWith(
         'visibilitychange',
         expect.any(Function)
+      );
+    });
+
+    it('should not register a visibility listener without a visibility handler', () => {
+      refreshManager['visibilityHandler'] = undefined;
+
+      refreshManager.start();
+
+      expect(refreshManager.isActive()).toBe(true);
+      expect(mockDocument.addEventListener).not.toHaveBeenCalledWith(
+        'visibilitychange',
+        expect.anything()
       );
     });
 
@@ -213,6 +225,19 @@ describe('SessionRefreshManager', () => {
           expect.any(Function)
         );
       });
+    });
+
+    it('should not remove a visibility listener that was never registered', () => {
+      refreshManager['visibilityHandler'] = undefined;
+      refreshManager.start();
+
+      refreshManager.stop();
+
+      expect(refreshManager.isActive()).toBe(false);
+      expect(mockDocument.removeEventListener).not.toHaveBeenCalledWith(
+        'visibilitychange',
+        expect.anything()
+      );
     });
 
     it('should not stop if not running', () => {
@@ -550,6 +575,23 @@ describe('SessionRefreshManager', () => {
     });
   });
 
+  describe('Periodic timer', () => {
+    it('should not reschedule after a periodic check stops the manager', async () => {
+      vi.useFakeTimers();
+      mockSessionManager._sessionTimeRemaining = 3 * 60 * 60 * 1000;
+      mockSessionManager.refreshSession.mockResolvedValue(false);
+      refreshManager.start();
+      mockSetTimeout.mockClear();
+
+      await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+
+      expect(mockSessionManager.refreshSession).toHaveBeenCalled();
+      expect(refreshManager.isActive()).toBe(false);
+      expect(mockSetTimeout).not.toHaveBeenCalled();
+      vi.useRealTimers();
+    });
+  });
+
   describe('Visibility change handling', () => {
     it('should pause timer when page becomes hidden', () => {
       refreshManager.start();
@@ -561,6 +603,20 @@ describe('SessionRefreshManager', () => {
       visibilityHandler();
 
       expect(mockClearTimeout).toHaveBeenCalledWith(currentTimer);
+    });
+
+    it('should do nothing when the page is hidden again while already paused', () => {
+      refreshManager.start();
+
+      const visibilityHandler = getEventHandler('visibilitychange');
+
+      mockDocument.hidden = true;
+      visibilityHandler();
+      mockClearTimeout.mockClear();
+
+      visibilityHandler();
+
+      expect(mockClearTimeout).not.toHaveBeenCalled();
     });
 
     it('should resume timer and update activity when page becomes visible', () => {

@@ -5,9 +5,12 @@ import LightningNodeConnect from './lightningNodeConnect';
 
 // Mock all heavy dependencies so tests run fast and without real WASM/crypto.
 vi.mock('./wasmManager', () => {
-  const WasmManager = vi
-    .fn()
-    .mockImplementation((_ns: string, _code: string, callbacks: any) => ({
+  const WasmManager = vi.fn().mockImplementation(function (
+    _ns: string,
+    _code: string,
+    callbacks: any
+  ) {
+    return {
       isReady: true,
       isConnected: false,
       status: 'idle',
@@ -22,7 +25,8 @@ vi.mock('./wasmManager', () => {
       request: vi.fn().mockResolvedValue({ result: 'ok' }),
       subscribe: vi.fn(),
       callbacks
-    }));
+    };
+  });
   return {
     WasmManager,
     lncGlobal: globalThis
@@ -30,51 +34,57 @@ vi.mock('./wasmManager', () => {
 });
 
 vi.mock('./stores/strategyManager', () => {
-  const StrategyManager = vi.fn().mockImplementation(() => ({
-    getStrategy: vi.fn(),
-    hasAnyCredentials: false,
-    preferredMethod: 'password',
-    supportedMethods: ['password'],
-    clearAll: vi.fn()
-  }));
+  const StrategyManager = vi.fn().mockImplementation(function () {
+    return {
+      getStrategy: vi.fn(),
+      hasAnyCredentials: false,
+      preferredMethod: 'password',
+      supportedMethods: ['password'],
+      clearAll: vi.fn()
+    };
+  });
   return { StrategyManager };
 });
 
 vi.mock('./stores/authenticationCoordinator', () => {
-  const AuthenticationCoordinator = vi.fn().mockImplementation(() => ({
-    unlock: vi.fn().mockResolvedValue(true),
-    tryAutoRestore: vi.fn().mockResolvedValue(false),
-    getAuthenticationInfo: vi.fn().mockResolvedValue({
-      isUnlocked: false,
-      hasStoredCredentials: false,
-      hasActiveSession: false,
-      sessionTimeRemaining: 0,
-      supportsPasskeys: false,
-      hasPasskey: false,
-      preferredUnlockMethod: 'password'
-    }),
-    clearSession: vi.fn(),
-    persistCachedCredentials: vi.fn().mockResolvedValue(undefined),
-    createSessionAfterConnection: vi.fn().mockResolvedValue(undefined),
-    beginPairing: vi.fn(),
-    cancelPairing: vi.fn(),
-    waitForSessionRestoration: vi.fn().mockResolvedValue(undefined),
-    isUnlocked: false
-  }));
+  const AuthenticationCoordinator = vi.fn().mockImplementation(function () {
+    return {
+      unlock: vi.fn().mockResolvedValue(true),
+      tryAutoRestore: vi.fn().mockResolvedValue(false),
+      getAuthenticationInfo: vi.fn().mockResolvedValue({
+        isUnlocked: false,
+        hasStoredCredentials: false,
+        hasActiveSession: false,
+        sessionTimeRemaining: 0,
+        supportsPasskeys: false,
+        hasPasskey: false,
+        preferredUnlockMethod: 'password'
+      }),
+      clearSession: vi.fn(),
+      persistCachedCredentials: vi.fn().mockResolvedValue(undefined),
+      createSessionAfterConnection: vi.fn().mockResolvedValue(undefined),
+      beginPairing: vi.fn(),
+      cancelPairing: vi.fn(),
+      waitForSessionRestoration: vi.fn().mockResolvedValue(undefined),
+      isUnlocked: false
+    };
+  });
   return { AuthenticationCoordinator };
 });
 
 vi.mock('./stores/sessionCoordinator', () => {
-  const SessionCoordinator = vi.fn().mockImplementation(() => ({
-    isSessionAvailable: true,
-    hasActiveSession: false,
-    clearSession: vi.fn()
-  }));
+  const SessionCoordinator = vi.fn().mockImplementation(function () {
+    return {
+      isSessionAvailable: true,
+      hasActiveSession: false,
+      clearSession: vi.fn()
+    };
+  });
   return { SessionCoordinator };
 });
 
 vi.mock('./stores/credentialCache', () => {
-  const CredentialCache = vi.fn().mockImplementation(() => {
+  const CredentialCache = vi.fn().mockImplementation(function () {
     const map = new Map<string, string>();
     return {
       get: vi.fn((key: string) => map.get(key)),
@@ -90,7 +100,9 @@ vi.mock('./stores/credentialCache', () => {
 });
 
 vi.mock('./sessions/sessionManager', () => ({
-  default: vi.fn().mockImplementation(() => ({}))
+  default: vi.fn().mockImplementation(function () {
+    return {};
+  })
 }));
 
 vi.mock('./encryption/passkeyEncryptionService', () => ({
@@ -100,12 +112,24 @@ vi.mock('./encryption/passkeyEncryptionService', () => ({
 }));
 
 vi.mock('@lightninglabs/lnc-core', () => ({
-  LndApi: vi.fn().mockImplementation(() => ({})),
-  LoopApi: vi.fn().mockImplementation(() => ({})),
-  PoolApi: vi.fn().mockImplementation(() => ({})),
-  FaradayApi: vi.fn().mockImplementation(() => ({})),
-  TaprootAssetsApi: vi.fn().mockImplementation(() => ({})),
-  LitApi: vi.fn().mockImplementation(() => ({})),
+  LndApi: vi.fn().mockImplementation(function () {
+    return {};
+  }),
+  LoopApi: vi.fn().mockImplementation(function () {
+    return {};
+  }),
+  PoolApi: vi.fn().mockImplementation(function () {
+    return {};
+  }),
+  FaradayApi: vi.fn().mockImplementation(function () {
+    return {};
+  }),
+  TaprootAssetsApi: vi.fn().mockImplementation(function () {
+    return {};
+  }),
+  LitApi: vi.fn().mockImplementation(function () {
+    return {};
+  }),
   snakeKeysToCamel: (v: unknown) => v
 }));
 

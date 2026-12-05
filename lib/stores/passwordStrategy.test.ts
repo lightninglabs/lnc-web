@@ -26,7 +26,9 @@ const mockRepository = {
 
 // Mock the constructor to return our mock
 vi.mock('../repositories/passwordCredentialRepository', () => ({
-  PasswordCredentialRepository: vi.fn().mockImplementation(() => mockRepository)
+  PasswordCredentialRepository: vi.fn().mockImplementation(function () {
+    return mockRepository;
+  })
 }));
 
 describe('PasswordStrategy', () => {

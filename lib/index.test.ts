@@ -76,7 +76,8 @@ describe('Index Module', () => {
         instantiateStreaming: existingInstantiateStreaming
       };
 
-      // Import the index module
+      // Re-evaluate the index module so the polyfill check runs again.
+      vi.resetModules();
       await import('./index');
 
       // The existing function should still be there

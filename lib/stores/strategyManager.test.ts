@@ -49,15 +49,21 @@ const mockSessionStrategy = {
 
 // Mock strategy constructors
 vi.mock('./passwordStrategy', () => ({
-  PasswordStrategy: vi.fn().mockImplementation(() => mockPasswordStrategy)
+  PasswordStrategy: vi.fn().mockImplementation(function () {
+    return mockPasswordStrategy;
+  })
 }));
 
 vi.mock('./passkeyStrategy', () => ({
-  PasskeyStrategy: vi.fn().mockImplementation(() => mockPasskeyStrategy)
+  PasskeyStrategy: vi.fn().mockImplementation(function () {
+    return mockPasskeyStrategy;
+  })
 }));
 
 vi.mock('./sessionStrategy', () => ({
-  SessionStrategy: vi.fn().mockImplementation(() => mockSessionStrategy)
+  SessionStrategy: vi.fn().mockImplementation(function () {
+    return mockSessionStrategy;
+  })
 }));
 
 describe('StrategyManager', () => {

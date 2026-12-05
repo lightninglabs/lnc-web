@@ -32,12 +32,16 @@ const mockTextDecoder = {
 };
 
 Object.defineProperty(globalThis, 'TextEncoder', {
-  value: vi.fn().mockImplementation(() => mockTextEncoder),
+  value: vi.fn().mockImplementation(function () {
+    return mockTextEncoder;
+  }),
   writable: true
 });
 
 Object.defineProperty(globalThis, 'TextDecoder', {
-  value: vi.fn().mockImplementation(() => mockTextDecoder),
+  value: vi.fn().mockImplementation(function () {
+    return mockTextDecoder;
+  }),
   writable: true
 });
 

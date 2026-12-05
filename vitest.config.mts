@@ -24,7 +24,13 @@ export default defineConfig({
         '**/*.d.ts',
         'lib/wasm_exec.js'
       ],
-      reporter: ['text', 'lcov']
+      reporter: ['text', 'lcov'],
+      thresholds: {
+        statements: 100,
+        branches: 100,
+        functions: 100,
+        lines: 100
+      }
     }
   }
 });

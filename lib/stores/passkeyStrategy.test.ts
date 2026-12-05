@@ -34,7 +34,9 @@ const mockRepository = {
 
 // Mock the constructor to return our mock
 vi.mock('../repositories/passkeyCredentialRepository', () => ({
-  PasskeyCredentialRepository: vi.fn().mockImplementation(() => mockRepository)
+  PasskeyCredentialRepository: vi.fn().mockImplementation(function () {
+    return mockRepository;
+  })
 }));
 
 // Mock window for WebAuthn support detection

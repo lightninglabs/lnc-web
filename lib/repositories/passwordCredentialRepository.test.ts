@@ -445,6 +445,19 @@ describe('PasswordCredentialRepository', () => {
       expect(readRecord().cipher.startsWith('v2:')).toBe(true);
     });
 
+    it('should still unlock and keep the record when the upgrade cannot be saved', async () => {
+      const legacy = createLegacyRecord();
+      vi.mocked(localStorage.setItem).mockImplementationOnce(() => {
+        throw new Error('quota exceeded');
+      });
+
+      await repository.unlock({ method: 'password', password });
+
+      expect(repository.isUnlocked).toBe(true);
+      expect(readRecord()).toEqual(legacy);
+      expect(await repository.getCredential('localKey')).toBe('legacyLocalKey');
+    });
+
     it('should still unlock when the record holds a value that is not a string', async () => {
       const legacy = createLegacyRecord();
       localStorage.setItem(

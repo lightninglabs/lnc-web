@@ -1,6 +1,6 @@
 import { Lightning } from '@lightninglabs/lnc-core/dist/types/proto/lnrpc';
 import { WalletKit } from '@lightninglabs/lnc-core/dist/types/proto/walletrpc';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, Mock, vi } from 'vitest';
 import { createRpc } from './createRpc';
 
 // Mock the external dependency
@@ -14,8 +14,8 @@ vi.mock('@lightninglabs/lnc-core', () => ({
 
 // Create the mocked client using only the structural type that createRpc requires.
 type RpcClient = {
-  request: ReturnType<typeof vi.fn>;
-  subscribe: ReturnType<typeof vi.fn>;
+  request: Mock;
+  subscribe: Mock;
 };
 
 const mockClient: RpcClient = {
