@@ -28,7 +28,10 @@ export function createRpc<T extends object>(
   const rpc = {};
   return new Proxy(rpc, {
     get(target, key) {
-      const methodName = capitalize(key.toString());
+      if (typeof key === 'symbol' || key === 'then') {
+        return undefined;
+      }
+      const methodName = capitalize(key);
       // the full name of the method (ex: lnrpc.Lightning.OpenChannel)
       const method = `${packageName}.${methodName}`;
 
